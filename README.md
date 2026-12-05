@@ -1,110 +1,134 @@
-# XCstream v0.9.10-beta — Proprietary Beta
+<p align="center"><img src="assets/XCstream-Logo.png" alt="XCstream" width="600"></p>
 
-XCstream is a standalone live-stream continuity and MPEG-TS recovery engine.
-It is not a DVR, guide authority, or HLS/DASH server. Kernel Media Server Direct
-is optional. No XCstream application source is included.
+# XCstream v0.9.11-beta
 
-Copyright © 2026 Eyal Benedek. All rights reserved.
-See [LICENSE-XCSTREAM.md](LICENSE-XCSTREAM.md) for evaluation and distribution
-terms. Third-party components retain their own licenses.
+**Standalone, DVR-first MPEG-TS continuity and recovery middleware.**
 
-Current release: [XCstream v0.9.10-beta](https://github.com/Xboxilla/XCstream/releases/tag/v0.9.10-beta).
-Download the matching native ZIP and SHA256SUMS. See [RELEASE.md](RELEASE.md)
-for the six-platform qualification matrix and documented limitations.
+XCstream connects upstream Live TV sources to downstream players and media
+servers, preserving sessions through upstream interruptions. Native video and
+audio use stream-copy, with intelligent validation, automatic recovery and
+codec-matched outage protection. Lightweight, multi-tuner operation is independent
+of any particular provider or media server.
 
-## Install and run
+XCstream is proprietary and closed-source. Copyright © 2026 Eyal Benedek.
+All rights reserved. See [LICENSE-XCSTREAM.md](LICENSE-XCSTREAM.md).
 
-Verify the ZIP against SHA256SUMS before extracting. Keep the executable, `bin`,
-documentation, license and notices together. Linux packages also require their
-included `_internal` runtime directory; do not move the executable out of its
-extracted folder. The ZIP includes the matching Jellyfin FFmpeg/ffprobe pair;
-no separate Python installation or Docker environment is required. Linux
-requires glibc 2.35 or newer and a system font usable by Fontconfig, such as
-Ubuntu's `fonts-dejavu-core`.
+## What's new
 
-Example Linux AMD64:
+- **Native Xtream Codes (XCapi):** provider authentication and automatic Live TV
+  playlist and Guide retrieval, alongside file and URL inputs.
+- **Independent Source and Guide:** mix provider, file and URL inputs without an
+  external playlist manager. Guide data remains optional.
+- **Universal Direct:** applications can supply supported HTTP headers to open
+  a protected MPEG-TS session without a configured playlist.
+- **Intelligent Slate preparation:** global Default Match priority, serialized
+  Custom Match work and persistent validated assets reused across restarts.
+- **Redesigned Setup:** clear navigation, cancellable verification and relevant
+  configuration summaries.
+- **Resilient large-input handling:** size advisories instead of artificial
+  download caps, tolerant XMLTV processing and last-known-good protection.
+- **Cleaner monitoring:** evolving acquisition entries, confirmed Slate events
+  and configurable consolidation across the terminal and Web Dashboard.
+
+Read the [release notes](RELEASE.md) for details.
+
+## Download and install
+
+Download [v0.9.11-beta](https://github.com/Xboxilla/XCstream/releases/tag/v0.9.11-beta)
+and `SHA256SUMS`. Select the native ZIP matching your operating system and processor:
+
+| Operating system | AMD64 / Intel | ARM64 |
+|---|---|---|
+| macOS | `darwin-amd64` | `darwin-arm64` (Apple Silicon) |
+| Linux | `linux-amd64` | `linux-arm64` |
+| Windows | `windows-amd64` | `windows-arm64` |
+
+Verify the ZIP checksum before extracting. Keep the executable, `bin`,
+documentation, license and notices together. Linux also requires the included
+`_internal` directory beside the executable, glibc 2.35 or newer, and a system
+font usable by Fontconfig (for example Ubuntu's `fonts-dejavu-core`).
+
+Packages include matching Jellyfin FFmpeg and ffprobe. No separate Python
+installation or Docker environment is required.
 
 ```sh
-chmod +x XCstream-0.9.10-beta-linux-amd64 bin/ffmpeg bin/ffprobe
-./XCstream-0.9.10-beta-linux-amd64
+# Linux AMD64, inside the extracted package
+chmod +x XCstream-0.9.11-beta-linux-amd64 bin/ffmpeg bin/ffprobe
+./XCstream-0.9.11-beta-linux-amd64
 ```
 
-macOS uses `./XCstream-0.9.10-beta-darwin-arm64` on Apple Silicon or
-`./XCstream-0.9.10-beta-darwin-amd64` on Intel.
-Windows uses `.\XCstream-0.9.10-beta-windows-amd64.exe` or
-`.\XCstream-0.9.10-beta-windows-arm64.exe`.
+On Apple Silicon, run `./XCstream-0.9.11-beta-darwin-arm64`; use `darwin-amd64`
+on Intel Macs. On Windows, run `XCstream-0.9.11-beta-windows-amd64.exe` or the
+matching `windows-arm64.exe`.
 
-These beta binaries are unsigned and not notarized. After checking provenance
-and checksums, macOS may require approval in System Settings → Privacy &
-Security for XCstream and its bundled tools. Windows may display SmartScreen.
-Do not disable system security globally. After verifying and trusting the
-package, macOS users can clear quarantine from inside the extracted XCstream
-directory:
+These beta binaries are unsigned and not notarized. After verifying the package,
+macOS may require approval in System Settings → Privacy & Security for XCstream
+and its bundled tools. Windows may display SmartScreen. Do not disable system
+security globally. Trusted macOS packages may have quarantine removed **only from
+inside the verified, extracted package directory**:
 
 ```sh
 xattr -dr com.apple.quarantine .
 ```
 
-Run that command only from the extracted package directory.
+## Configure and connect
 
-## Configuration and first launch
+First interactive launch opens Setup. Use `--setup` to edit an existing
+configuration. Configuration defaults to `XCstream.json` beside the executable;
+use a writable location or specify `--config /path/XCstream.json`.
 
-First interactive launch guides initial configuration, validates before saving,
-and waits for Enter to launch. `--setup` opens the full terminal management
-utility and saves/exits. Configuration defaults to XCstream.json beside the
-executable. Use a writable installation/config directory. There is no browser
-configuration UI.
+- **Source:** Xtream Codes credentials, an M3U file, or an HTTP/HTTPS playlist URL.
+- **Guide:** optional XMLTV file or URL, or the associated provider Guide.
+- **Integration:** independently enable Standard M3U, Direct or HDHomeRun.
 
-Standard M3U and Both modes require a readable local M3U file; XMLTV is optional.
-Direct-only requires neither. All integrations share one XCstream-owned tuner pool.
+Standard M3U and HDHomeRun require a Source. Direct-only operation does not
+require a playlist or Guide. All integrations share XCstream's tuner pool.
+XCapi is a Live TV input—not a VOD, Series or catch-up service.
 
-For service or integration use:
+Setup displays the applicable connection URLs. Standard output uses
+`/playlist.m3u` and `/epg.xml`; `/dashboard` provides browser-based monitoring.
+The Web Dashboard is not a configuration editor.
+
+Any application that can send the supported headers and consume MPEG-TS can use
+`/direct`. See the [Direct integration contract](KERNEL-MEDIA-SERVER.md).
+Keep listeners on a trusted network; Direct is not a public authenticated ingest
+endpoint.
+
+For unattended operation:
 
 ```sh
-./XCstream-0.9.10-beta-linux-amd64 --headless --config /path/XCstream.json
+./XCstream-0.9.11-beta-linux-amd64 --headless --config /path/XCstream.json
 ```
 
-Headless mode never prompts. SIGINT/SIGTERM request owned cleanup. Run as a
-dedicated user, allow a graceful shutdown interval, and keep listeners on a
-trusted network. `/dashboard` provides runtime visibility; `/kms` is the compact
-embedded view. Standalone endpoints are `/playlist.m3u` and `/epg.xml`.
+Headless mode never prompts. Run under a dedicated user and allow graceful
+shutdown. XCstream protects downstream DVR sessions but does not itself schedule
+or store recordings. Do not upgrade or replace an installation during recordings.
 
 ## Media tools and storage
 
-Automatic discovery tries the installation's adjacent `bin` pair first, then
-supported installed locations and PATH. Each candidate receives the application's
-functional H.264/HEVC, AAC, MPEG-TS, probing and decoding qualification. Explicit
-paths must be supplied as a pair using JSON `ffmpeg_path`/`ffprobe_path`, environment
-`XC_FFMPEG_PATH`/`XC_FFPROBE_PATH`, or `--ffmpeg-path`/`--ffprobe-path`.
-CLI overrides are not saved. Explicit incompatible tools fail rather than silently
-falling back. Successful discovery does not require replacing the bundled tools.
+Automatic media discovery prefers the package's adjacent `bin` pair, then
+supported installed locations and PATH. Custom FFmpeg/ffprobe paths must be
+configured as a compatible pair. Configuration precedence remains explicit CLI
+overrides, environment, saved JSON, then defaults; CLI overrides are not saved.
 
-Configuration precedence is explicit CLI > environment > JSON > built-in defaults.
-Common environment overrides include XC_M3U_PATH, XC_XML_PATH,
-XC_KMS_DIRECT_ENABLED and XC_AVAILABLE_TUNERS.
-Persistent Slate assets and generated publications use the application's per-user
-data location; tuner rings use the configured bounded buffer location.
-Custom Slate video is optional; keep its configured local file available.
+Existing Direct configurations remain compatible. The canonical setting is
+`direct_enabled` (`XC_DIRECT_ENABLED`); legacy Direct aliases remain supported.
 
-## Provenance, notices and beta limitations
+Use Setup to select RAM-preferred or disk buffering. Validated Slate assets are
+cached on disk for reuse across restarts; keep sufficient free space available.
+A custom Slate video is optional. Normal incoming video and audio are not
+transcoded.
 
-The documentation/license refresh changes ZIP checksums, not the qualified
-executables, media tools or frozen runtime. Use the accompanying SHA256SUMS for
-these exact packages. BUILD.json retains original source revision
-`c4ab9ec3eb96413b66afe4f4a2519c983ea6d1a8`, native architecture and tool hashes.
+## Notices and support
 
-See [RELEASE.md](RELEASE.md) for completed qualification and limitations,
-[KERNEL-MEDIA-SERVER.md](KERNEL-MEDIA-SERVER.md) for the Direct contract, and
-`notices/` for third-party licenses and source information. Native Intel media
-qualification passed; the additional Rosetta check failed as documented.
-Windows interactive/service-control and downstream playback certification remain
-outstanding. This beta is not production-, DVR-, or client-certified.
+`BUILD.json` identifies the source revision and native architecture and records
+bundled-tool checksums. `SHA256SUMS` verifies the release files. Third-party
+components retain their own licenses; see `notices/` for license and source
+information. No XCstream application source is distributed.
 
-## Bug reports and feature requests
-
-Use [GitHub Issues](https://github.com/Xboxilla/XCstream/issues) for bug reports,
-compatibility problems, installation difficulties, recovery or recording failures,
-and feature requests. Reading issues is public; creating one may require a GitHub
-account. Include the XCstream version, operating system and reproduction steps.
-Remove provider credentials, tokens and other private information from any logs
-or screenshots before posting. Discussions are not enabled.
+Report problems or feature requests through
+[GitHub Issues](https://github.com/Xboxilla/XCstream/issues). Include the version,
+operating system and steps to reproduce. Remove provider credentials, tokens and
+other private information from logs or screenshots before posting. Compatibility
+also depends on the upstream source and downstream client; beta status is not a
+promise of universal client compatibility or uninterrupted service.

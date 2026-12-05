@@ -1,112 +1,113 @@
-# XCstream v0.9.10-beta — Proprietary Beta Release
+<p align="center"><img src="https://raw.githubusercontent.com/Xboxilla/XCstream/main/assets/XCstream-Logo.png" alt="XCstream" width="600"></p>
 
-Copyright © 2026 Eyal Benedek. All rights reserved.
-Use and distribution of the proprietary XCstream components are governed by
-[LICENSE-XCSTREAM.md](LICENSE-XCSTREAM.md). Separately licensed dependencies
-retain their applicable rights and notices.
+# XCstream v0.9.11-beta
 
-XCstream provides live-stream continuity and MPEG-TS recovery. This package set
-contains the previously qualified native executables with updated public-facing
-documentation and a proprietary XCstream license. It is **documentation-only
-repackaging**, not a new executable build or a new application version.
+**More ways to connect. Smarter outage protection. Clearer control.**
 
-## Changes since v0.9.8-beta
+XCstream is standalone, proprietary, DVR-first MPEG-TS continuity and recovery
+middleware. It sits between upstream providers and downstream players or media
+servers, passing through native video and audio while protecting downstream
+sessions during upstream interruptions. It is platform-agnostic—not tied to a
+particular provider or media server, and not a recorder or playlist manager.
 
-- Guided Initial Setup and a full terminal Setup utility, safe local-path editors,
-  validation before atomic save, Review paging, and terminal restoration.
-- Functional FFmpeg/ffprobe discovery and preflight; native FFmpeg User-Agent
-  unless a custom value is configured.
-- Persistent validated Default and Matched Slate assets, optional Custom Slate
-  video, bounded background preparation, profile matching, and fallback.
-- Protection during slow initial upstream acquisition.
-- Simplified Buffer presentation and attributed Slate disk diagnostics.
-- Missing standalone channels fail before tuner admission; Direct duplicate
-  protection, shared tuners, session ownership and cleanup remain intact.
+Version 0.9.11-beta brings native provider access, universal direct integration,
+intelligent Slate preparation and a redesigned configuration experience.
 
-Streaming Priority and Protected Slate Handoff are not available settings in
-this version. MPEG-TS delivery, media, buffering, recovery, session ownership
-and shutdown behavior are unchanged by this documentation refresh.
+## Native Xtream Codes (XCapi) support
 
-## Bundled dependencies and installation requirements
+Connect with your provider's server address, username and password. XCstream can
+retrieve the Live TV lineup and associated TV Guide automatically, without an
+external playlist manager.
 
-All six packages include native Jellyfin FFmpeg/ffprobe 7.1.3-4 portable GPL
-builds, pinned by SHA-256. Python is frozen into XCstream. No separate Python
-installation or Docker runtime is required. Keep the adjacent `bin` directory.
-Linux also requires the included `_internal` runtime directory, glibc 2.35+
-and suitable system fonts for Slate text rendering.
+Source and Guide remain independent: combine Xtream Codes, playlist or XMLTV
+files, and HTTP/HTTPS URLs to suit your setup. Use a provider lineup with an
+external guide, or a curated playlist with independently configured guide data.
+The Guide is optional. Source verification, actionable failure messages and
+cancellable checks make configuration clearer and safer.
 
-See `notices/FFMPEG.md`, the GPL/LGPL license texts, Python and psutil notices,
-and BUILD.json for third-party provenance. Upstream FFmpeg source, patches and
-build recipes: https://github.com/jellyfin/jellyfin-ffmpeg/tree/v7.1.3-4.
-These notices do not license XCstream's proprietary application source.
+XCapi support is for **Live TV input**; this release does not add Movies, Series,
+catch-up playback or an Xtream-compatible output server.
 
-## Original build provenance and source qualification
+## Universal Direct integration
 
-Source revision: `c4ab9ec3eb96413b66afe4f4a2519c983ea6d1a8`.
-Original native build run identifier: `39715246053`.
-Every package's BUILD.json retains that qualified source revision, original
-native-build evidence, executable hashes, media-tool hashes and runtime hashes.
-No private CI access is needed to inspect the supplied provenance records.
+The `/direct` interface is now explicitly product-independent. Any application
+that can supply the supported HTTP headers and consume MPEG-TS can integrate
+directly with XCstream.
 
-The original source qualification completed **770 passed, 0 failed, 0 skipped**.
-Complete interactive Setup qualification: **14 passed**.
-Source idle, `/watch`, and `/direct` shutdown: **12 passed**, covering SIGINT,
-SIGTERM and repeated signals. Compile and protected-source checks passed.
-Additional Linux GNU Readline and native macOS libedit cancellation checks
-passed, including 40 integrated cases on each and 100 widened GNU typeahead-race
-checks using the original deadlines.
+Clients can select an upstream source dynamically and supply a channel name,
+XMLTV identity and optional proxy. Direct sessions use the same tuner pool,
+validation, outage protection and recovery engine as other integrations.
+Direct-only operation needs no separately configured M3U playlist; a Guide can
+be configured independently when wanted. Existing Direct configurations remain
+compatible.
 
-These are the original qualification results, not newly run regression tests.
-The Setup cancellation and first-launch prompt correction is preserved; no
-streaming initialization, runtime signals, media validation or recovery changes
-were made during repackaging.
+Standard M3U, Direct and HDHomeRun remain independently selectable. See the
+[Direct integration contract](KERNEL-MEDIA-SERVER.md) for headers and responses.
 
-## Per-platform qualification
+## Intelligent Slate preparation
 
-All six builds ran on matching native CI runners. Each passed executable and
-bundled-tool architecture checks, frozen CLI/config/missing-config smoke checks,
-native adjacent-bin discovery and functional media preflight.
+Default Slate remains the immediate fallback. Once a qualified media profile is
+identified, Default Match Slate preparation takes priority over pending Custom
+Match jobs across all tuners. Serialized preparation avoids unnecessary parallel
+encoding, particularly useful in demanding multi-tuner and 4K environments.
 
-| Package | Native build and smoke | Additional qualification / limits |
-|---|---|---|
-| Linux AMD64 | Passed on native x86-64 Linux | Packaged 12 shutdown cases, 14 interactive Setup cases and 10 repeated cancellation cases passed. Local source checks used AMD64 Docker emulation on an ARM64 Mac. |
-| Linux ARM64 | Passed on native ARM64 Linux | Packaged 12 shutdown cases, 14 interactive Setup cases and 10 repeated cancellation cases passed. |
-| macOS AMD64 | Passed on native Intel macOS | Native bundled-media qualification passed. Additional Rosetta execution failed before Setup; no translated interactive pass is claimed. |
-| macOS ARM64 | Passed on native Apple Silicon macOS | Downloaded executable passed 12 additional real-terminal cancellation cases on an M1 Mac, including first-run launch-pause cancellation. |
-| Windows AMD64 | Passed on native Windows x64 | Native CLI/config and media preflight passed. Interactive console cancellation, Windows service/control events and downstream playback are not certified. |
-| Windows ARM64 | Passed on native Windows ARM64 | Native CLI/config and media preflight passed. Interactive console cancellation, Windows service/control events and downstream playback are not certified. |
+Successfully generated and validated assets are cached on disk and reused across
+restarts. Artificial asset-count, individual asset-size and aggregate cache-size
+restrictions have been removed; available storage and filesystem permissions
+still apply.
 
-## Rosetta limitation — failed check retained
+During an interruption, XCstream selects the best available compatible asset:
+**Custom Match → Default Match → Default Slate**. Recovery never waits for a
+matched asset to finish preparing. Normal video and audio continue to use native
+stream-copy; preparing outage assets does not transcode the incoming programme.
 
-The additional Intel macOS package run through Rosetta on Apple Silicon exited
-**2** before Setup with **`ffmpeg identity: timed out`**. That test **failed**;
-it is not a successful cancellation or compatibility test. Native Intel CI
-package/media qualification passed. Rosetta translation is not one of the six
-native deployment targets. No timeout increase, validation change, workaround
-or rebuild was used. Apple Silicon users should select `darwin-arm64`.
+## Redesigned Setup
 
-## Documentation-only repackaging and integrity
+A reorganized terminal interface brings consistent navigation to initial setup
+and later configuration changes. Configure integrations, Source and Guide
+independently, inspect and correct saved URLs, and verify inputs before saving.
 
-The original qualified XCstream executables, FFmpeg/ffprobe, frozen runtime,
-all third-party notices and embedded BUILD.json files are unchanged byte-for-byte.
-File paths and executable permission bits are preserved. README, RELEASE and
-integration documentation are updated, and LICENSE-XCSTREAM.md is added.
+Configuration summaries show relevant connection URLs without clutter from
+disabled integrations. Clear verification states distinguish a missing source
+from one that is configured but temporarily unavailable.
 
-**ZIP hashes have changed.** Verify these archives against their accompanying
-SHA256SUMS, not an earlier manifest. The manifest covers the six ZIPs, combined
-BUILD.json, README.md, RELEASE.md, KERNEL-MEDIA-SERVER.md and LICENSE-XCSTREAM.md.
-BUILD.json is unchanged because it records native payload hashes and build
-provenance rather than ZIP archive hashes. No new build or certification is implied.
+## Large playlists and resilient guides
 
-## Remaining beta limitations
+Artificial download-size caps have been removed for M3U playlists, XMLTV guides
+and XCapi catalogs. Setup provides an advisory for unusually large inputs while
+preserving successful verification. Larger inputs can require more memory and
+processing time, especially on slower systems.
 
-- No prolonged production soak, actual downstream DVR/player certification or
-  hardware-specific decode/encode certification is claimed.
-- Custom Slate/profile fallback should receive real client playback testing.
-- Windows interactive console cancellation and service-control behavior remain
-  outside the completed qualification.
-- Source formats, hardware and downstream clients can affect recovery results.
-- Binaries are unsigned and not notarized; see README.md for launch guidance.
+XMLTV processing safely consolidates duplicate channel declarations and handles
+conflicting metadata and invalid entries without discarding an otherwise usable
+guide. Channel identities and programme associations are preserved; unusable
+updates retain the last known good data. Guide failures remain independent of
+streaming.
 
-The beta is provided for evaluation and field testing, not as production-certified
-software. Only v0.9.10-beta is currently published; obsolete beta releases have been retired.
+## Clearer monitoring and diagnostics
+
+Terminal HUD and Web Dashboard Recent Events now present acquisition as an
+evolving entry, show confirmed Slate activation and keep events chronological.
+Repeated tuner denials and absorbed interruptions can be consolidated with a
+configurable inactivity period, while individual disk-log records are retained.
+
+Improved Slate preparation diagnostics distinguish pending work, incompatible
+profiles, encoding and validation failures, and successful preparation—without
+filling Recent Events with internal preparation details.
+
+## Download and upgrade
+
+Native packages are provided for macOS, Linux and Windows on AMD64 and ARM64.
+Each includes the matching FFmpeg/ffprobe tools; Python and Docker are not
+required. Choose the ZIP for your operating system and processor, verify it
+against `SHA256SUMS`, and keep the extracted package together.
+
+Back up your configuration before upgrading. Finish active recordings and stop
+XCstream before replacing an installation. Existing configurations are supported;
+use `--setup` to review the new options. These beta binaries are unsigned; follow
+the platform guidance in [README.md](README.md).
+
+XCstream remains proprietary and closed-source. Copyright © 2026 Eyal Benedek.
+All rights reserved. See [LICENSE-XCSTREAM.md](LICENSE-XCSTREAM.md) and the bundled
+third-party notices. Please remove credentials and private information before
+submitting [feedback](https://github.com/Xboxilla/XCstream/issues).

@@ -1,10 +1,10 @@
-# XCstream Proprietary Beta License — v0.9.10-beta
+# XCstream Proprietary Beta License — v0.9.11-beta
 
 Copyright © 2026 Eyal Benedek. All rights reserved.
 
 ### 1. Scope
 
-This license applies only to the proprietary XCstream components distributed as XCstream v0.9.10-beta. It does not apply to separately licensed third-party components included with or used by XCstream.
+This license applies only to the proprietary XCstream components distributed as XCstream v0.9.11-beta. It does not apply to separately licensed third-party components included with or used by XCstream.
 
 ### 2. Evaluation permission
 
