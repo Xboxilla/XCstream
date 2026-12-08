@@ -1,6 +1,6 @@
-<p align="center"><img src="assets/XCstream-Logo.png" alt="XCstream" width="600"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/Xboxilla/XCstream/main/assets/XCstream-Logo.png" alt="XCstream" width="600"></p>
 
-# XCstream v0.9.11-beta
+# XCstream v0.9.12-beta
 
 **Standalone, DVR-first MPEG-TS continuity and recovery middleware.**
 
@@ -15,26 +15,18 @@ All rights reserved. See [LICENSE-XCSTREAM.md](LICENSE-XCSTREAM.md).
 
 ## What's new
 
-- **Native Xtream Codes (XCapi):** provider authentication and automatic Live TV
-  playlist and Guide retrieval, alongside file and URL inputs.
-- **Independent Source and Guide:** mix provider, file and URL inputs without an
-  external playlist manager. Guide data remains optional.
-- **Universal Direct:** applications can supply supported HTTP headers to open
-  a protected MPEG-TS session without a configured playlist.
-- **Intelligent Slate preparation:** global Default Match priority, serialized
-  Custom Match work and persistent validated assets reused across restarts.
-- **Redesigned Setup:** clear navigation, cancellable verification and relevant
-  configuration summaries.
-- **Resilient large-input handling:** size advisories instead of artificial
-  download caps, tolerant XMLTV processing and last-known-good protection.
-- **Cleaner monitoring:** evolving acquisition entries, confirmed Slate events
-  and configurable consolidation across the terminal and Web Dashboard.
+- **Authenticated updates:** an optional startup Update Manager verifies release
+  signatures and complete native packages before an explicitly approved update.
+- **Release information:** authenticated WHAT'S NEW highlights in the Update
+  Manager and a nonblocking update notification in the Web Dashboard.
+- **Clearer monitoring:** Recovered terminology and INFO-level routine STALLED
+  records, with STALL PANIC still WARN. Streaming and recovery are unchanged.
 
 Read the [release notes](RELEASE.md) for details.
 
 ## Download and install
 
-Download [v0.9.11-beta](https://github.com/Xboxilla/XCstream/releases/tag/v0.9.11-beta)
+Download [v0.9.12-beta](https://github.com/Xboxilla/XCstream/releases/tag/v0.9.12-beta)
 and `SHA256SUMS`. Select the native ZIP matching your operating system and processor:
 
 | Operating system | AMD64 / Intel | ARM64 |
@@ -53,12 +45,12 @@ installation or Docker environment is required.
 
 ```sh
 # Linux AMD64, inside the extracted package
-chmod +x XCstream-0.9.11-beta-linux-amd64 bin/ffmpeg bin/ffprobe
-./XCstream-0.9.11-beta-linux-amd64
+chmod +x XCstream-0.9.12-beta-linux-amd64 bin/ffmpeg bin/ffprobe
+./XCstream-0.9.12-beta-linux-amd64
 ```
 
-On Apple Silicon, run `./XCstream-0.9.11-beta-darwin-arm64`; use `darwin-amd64`
-on Intel Macs. On Windows, run `XCstream-0.9.11-beta-windows-amd64.exe` or the
+On Apple Silicon, run `./XCstream-0.9.12-beta-darwin-arm64`; use `darwin-amd64`
+on Intel Macs. On Windows, run `XCstream-0.9.12-beta-windows-amd64.exe` or the
 matching `windows-arm64.exe`.
 
 These beta binaries are unsigned and not notarized. After verifying the package,
@@ -97,12 +89,29 @@ endpoint.
 For unattended operation:
 
 ```sh
-./XCstream-0.9.11-beta-linux-amd64 --headless --config /path/XCstream.json
+./XCstream-0.9.12-beta-linux-amd64 --headless --config /path/XCstream.json
 ```
 
 Headless mode never prompts. Run under a dedicated user and allow graceful
 shutdown. XCstream protects downstream DVR sessions but does not itself schedule
 or store recordings. Do not upgrade or replace an installation during recordings.
+
+## Software updates
+
+The Update Manager defaults to **Launch current version**. It never updates an
+active streaming session. Updates retain the previous application bundle and
+preserve configuration, logs, Guide data and Slate cache. Keep the original
+launch executable and its `.xcstream-updates` directory together; do not move a
+versioned executable out of that directory or remove bundles during operation.
+
+Headless, service and Docker deployments never prompt, install or restart
+automatically. Continue updating containers through their existing deployment
+mechanism. The Dashboard notification links to release information only.
+
+Upgrades from v0.9.11-beta require manual installation because that version has
+no Update Manager. The packages remain non-notarized on macOS and are not
+Windows Authenticode-signed; authenticated update metadata does not bypass
+operating-system security checks.
 
 ## Media tools and storage
 

@@ -1,4 +1,4 @@
-# Universal Direct integration — XCstream v0.9.11-beta
+# Universal Direct integration — XCstream v0.9.12-beta
 
 XCstream's `/direct` interface is product-independent. Any application capable
 of sending the headers below and consuming MPEG-TS can use it; Kernel Media
