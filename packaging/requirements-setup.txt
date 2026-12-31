@@ -1,0 +1,3 @@
+# Pure-Python terminal UI, pinned for all standalone targets.
+prompt_toolkit==3.0.52
+wcwidth==0.2.13

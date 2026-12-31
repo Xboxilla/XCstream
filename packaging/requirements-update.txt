@@ -1,0 +1,8 @@
+# Bundled inside standalone packages, never installed on customer machines.
+tuf==7.0.1
+securesystemslib==1.6.0
+cryptography==51.0.1
+urllib3==2.8.0
+certifi==2026.11.20
+cffi==2.1.1
+pycparser==3.12

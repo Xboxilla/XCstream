@@ -1,143 +1,44 @@
-<p align="center"><img src="https://raw.githubusercontent.com/Xboxilla/XCstream/main/assets/XCstream-Logo.png" alt="XCstream" width="600"></p>
+<p align="center"><img src="assets/XCstream-Logo.png" width="500" alt="XCstream"></p>
 
-# XCstream v0.9.12-beta
+# XCstream v0.10.0-beta
 
-**Standalone, DVR-first MPEG-TS continuity and recovery middleware.**
+**A continuity layer for MPEG-TS recording.** XCstream sits between a live source and your DVR. When a provider stalls, the recorder should not have to start a new recording just because the upstream connection needs replacing.
 
-XCstream connects upstream Live TV sources to downstream players and media
-servers, preserving sessions through upstream interruptions. Native video and
-audio use stream-copy, with intelligent validation, automatic recovery and
-codec-matched outage protection. Lightweight, multi-tuner operation is independent
-of any particular provider or media server.
+XCstream copies video and audio by default. It watches media progress, absorbs short interruptions when possible and can serve an outage Slate while it tries to restore the source. A Slate keeps the session useful; it cannot recover footage the provider never delivered.
 
-XCstream is proprietary and closed-source. Copyright © 2026 Eyal Benedek.
-All rights reserved. See [LICENSE-XCSTREAM.md](LICENSE-XCSTREAM.md).
+XCstream runs independently of the player, DVR and playlist provider. Each accepted request occupies a tuner. The Watchdog looks for progress in the media itself: incoming bytes alone do not establish that a picture is advancing.
 
-## What's new
-
-- **Authenticated updates:** an optional startup Update Manager verifies release
-  signatures and complete native packages before an explicitly approved update.
-- **Release information:** authenticated WHAT'S NEW highlights in the Update
-  Manager and a nonblocking update notification in the Web Dashboard.
-- **Clearer monitoring:** Recovered terminology and INFO-level routine STALLED
-  records, with STALL PANIC still WARN. Streaming and recovery are unchanged.
-
-Read the [release notes](RELEASE.md) for details.
-
-## Download and install
-
-Download [v0.9.12-beta](https://github.com/Xboxilla/XCstream/releases/tag/v0.9.12-beta)
-and `SHA256SUMS`. Select the native ZIP matching your operating system and processor:
-
-| Operating system | AMD64 / Intel | ARM64 |
-|---|---|---|
-| macOS | `darwin-amd64` | `darwin-arm64` (Apple Silicon) |
-| Linux | `linux-amd64` | `linux-arm64` |
-| Windows | `windows-amd64` | `windows-arm64` |
-
-Verify the ZIP checksum before extracting. Keep the executable, `bin`,
-documentation, license and notices together. Linux also requires the included
-`_internal` directory beside the executable, glibc 2.35 or newer, and a system
-font usable by Fontconfig (for example Ubuntu's `fonts-dejavu-core`).
-
-Packages include matching Jellyfin FFmpeg and ffprobe. No separate Python
-installation or Docker environment is required.
-
-```sh
-# Linux AMD64, inside the extracted package
-chmod +x XCstream-0.9.12-beta-linux-amd64 bin/ffmpeg bin/ffprobe
-./XCstream-0.9.12-beta-linux-amd64
+```text
+Live source ──► FFmpeg ──► bounded MPEG-TS buffer ──► recorder or player
+                                ▲
+                outage Slate ───┘  (while the source reconnects)
 ```
 
-On Apple Silicon, run `./XCstream-0.9.12-beta-darwin-arm64`; use `darwin-amd64`
-on Intel Macs. On Windows, run `XCstream-0.9.12-beta-windows-amd64.exe` or the
-matching `windows-arm64.exe`.
+## Connect a recorder
 
-These beta binaries are unsigned and not notarized. After verifying the package,
-macOS may require approval in System Settings → Privacy & Security for XCstream
-and its bundled tools. Windows may display SmartScreen. Do not disable system
-security globally. Trusted macOS packages may have quarantine removed **only from
-inside the verified, extracted package directory**:
+1. Follow [installation](docs/INSTALL.md) for a native package, source or container. Start the executable in a terminal, or run `python xcstream_main.py` from a prepared source environment.
+2. Choose Standard M3U, HDHomeRun or Direct. Supply an M3U file, URL or Xtream Codes account for a lineup. Choose an independent guide or None.
+3. Save and use the URLs shown by Setup. For a local M3U client the default playlist is `http://127.0.0.1:5005/playlist.m3u`. Follow the recording at [the local dashboard](http://127.0.0.1:5005/dashboard).
 
-```sh
-xattr -dr com.apple.quarantine .
-```
+The default bind address listens on all IPv4 interfaces. Restrict access to trusted clients before starting, particularly when enabling Direct. Use only sources you are authorized to receive.
 
-## Configure and connect
+## In this beta
 
-First interactive launch opens Setup. Use `--setup` to edit an existing
-configuration. Configuration defaults to `XCstream.json` beside the executable;
-use a writable location or specify `--config /path/XCstream.json`.
+The transport-stream observer does less work per packet. Xtream authentication is separate from catalog quality: a usable lineup can survive malformed entries, and an unavailable provider can recover without restarting the application. See [changes](CHANGELOG.md) and [measured results](docs/QUALIFICATION.md).
 
-- **Source:** Xtream Codes credentials, an M3U file, or an HTTP/HTTPS playlist URL.
-- **Guide:** optional XMLTV file or URL, or the associated provider Guide.
-- **Integration:** independently enable Standard M3U, Direct or HDHomeRun.
+| Goal | Start here |
+|---|---|
+| Make a first recording and understand its timeline | [User guide](docs/USER_GUIDE.md) |
+| Add an alternate feed to a lineup | [Native backups](docs/FAILOVER.md) |
+| Set up tuners, sources, guide and buffers | [Configuration](docs/CONFIGURATION.md) |
+| Connect a recorder or send a stream URL directly | [Integrations](docs/INTEGRATIONS.md) |
+| Interpret events and find failures | [Troubleshooting](docs/TROUBLESHOOTING.md) |
+| Understand recovery and storage | [Architecture](ARCHITECTURE.md) · [Decisions](docs/DECISIONS.md) |
+| Check a change | [Code map](docs/CODE-MAP.md) · [Contributing](CONTRIBUTING.md) |
+| Review exposure and update trust | [Security](SECURITY.md) · [Updates](docs/UPDATES.md) |
 
-Standard M3U and HDHomeRun require a Source. Direct-only operation does not
-require a playlist or Guide. All integrations share XCstream's tuner pool.
-XCapi is a Live TV input—not a VOD, Series or catch-up service.
+## License and authorship
 
-Setup displays the applicable connection URLs. Standard output uses
-`/playlist.m3u` and `/epg.xml`; `/dashboard` provides browser-based monitoring.
-The Web Dashboard is not a configuration editor.
+Copyright © 2026 PowerCC. XCstream is licensed under [GPL-3.0-only](LICENSE). PowerCC is the original author, creator and copyright holder. See [credits](docs/CREDITS.md) for AI assistance and third-party acknowledgments. Contributions require [DCO 1.1 sign-off](CONTRIBUTING.md).
 
-Any application that can send the supported headers and consume MPEG-TS can use
-`/direct`. See the [Direct integration contract](KERNEL-MEDIA-SERVER.md).
-Keep listeners on a trusted network; Direct is not a public authenticated ingest
-endpoint.
-
-For unattended operation:
-
-```sh
-./XCstream-0.9.12-beta-linux-amd64 --headless --config /path/XCstream.json
-```
-
-Headless mode never prompts. Run under a dedicated user and allow graceful
-shutdown. XCstream protects downstream DVR sessions but does not itself schedule
-or store recordings. Do not upgrade or replace an installation during recordings.
-
-## Software updates
-
-The Update Manager defaults to **Launch current version**. It never updates an
-active streaming session. Updates retain the previous application bundle and
-preserve configuration, logs, Guide data and Slate cache. Keep the original
-launch executable and its `.xcstream-updates` directory together; do not move a
-versioned executable out of that directory or remove bundles during operation.
-
-Headless, service and Docker deployments never prompt, install or restart
-automatically. Continue updating containers through their existing deployment
-mechanism. The Dashboard notification links to release information only.
-
-Upgrades from v0.9.11-beta require manual installation because that version has
-no Update Manager. The packages remain non-notarized on macOS and are not
-Windows Authenticode-signed; authenticated update metadata does not bypass
-operating-system security checks.
-
-## Media tools and storage
-
-Automatic media discovery prefers the package's adjacent `bin` pair, then
-supported installed locations and PATH. Custom FFmpeg/ffprobe paths must be
-configured as a compatible pair. Configuration precedence remains explicit CLI
-overrides, environment, saved JSON, then defaults; CLI overrides are not saved.
-
-Existing Direct configurations remain compatible. The canonical setting is
-`direct_enabled` (`XC_DIRECT_ENABLED`); legacy Direct aliases remain supported.
-
-Use Setup to select RAM-preferred or disk buffering. Validated Slate assets are
-cached on disk for reuse across restarts; keep sufficient free space available.
-A custom Slate video is optional. Normal incoming video and audio are not
-transcoded.
-
-## Notices and support
-
-`BUILD.json` identifies the source revision and native architecture and records
-bundled-tool checksums. `SHA256SUMS` verifies the release files. Third-party
-components retain their own licenses; see `notices/` for license and source
-information. No XCstream application source is distributed.
-
-Report problems or feature requests through
-[GitHub Issues](https://github.com/Xboxilla/XCstream/issues). Include the version,
-operating system and steps to reproduce. Remove provider credentials, tokens and
-other private information from logs or screenshots before posting. Compatibility
-also depends on the upstream source and downstream client; beta status is not a
-promise of universal client compatibility or uninterrupted service.
+[Published releases](https://github.com/Xboxilla/XCstream/releases) are versioned separately. See the [license](LICENSE-XCSTREAM.md) for scope and third-party terms.

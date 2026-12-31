@@ -1,0 +1,4 @@
+# Source runtime; native build dependencies are separate.
+psutil==7.2.2
+-r packaging/requirements-setup.txt
+-r packaging/requirements-update.txt
