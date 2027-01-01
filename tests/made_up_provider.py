@@ -48,6 +48,7 @@ class Provider(http.server.ThreadingHTTPServer):
         self.moved = threading.Event()  # another address for one channel
         self.large = threading.Event()  # files are six times as large
         self.away = threading.Event()   # refuses them
+        self.recording = None           # what catch-up gives instead of FILE
         self.here = "http://127.0.0.1:%d" % self.server_address[1]
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -143,7 +144,8 @@ class Answer(http.server.BaseHTTPRequestHandler):
                 at = to
                 time.sleep(0.1)
             return
-        m, size = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or ""), len(FILE) * (6 if self.server.large.is_set() else 1)
+        file = self.server.recording if self.server.recording and path.startswith("/timeshift/") else FILE
+        m, size = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or ""), len(file) * (6 if self.server.large.is_set() else 1)
         a, b = (int(m[1]), min(int(m[2] or size - 1), size - 1)) if m else (0, size - 1)
         self.send_response(206 if m else 200)
         self.send_header("Content-Type", "video/mp4")
@@ -152,8 +154,8 @@ class Answer(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {a}-{b}/{size}")
         self.end_headers()
         while a <= b:
-            at = a % len(FILE)
-            a += self.wfile.write(FILE[at:min(at + b + 1 - a, at + 65536)])
+            at = a % len(file)
+            a += self.wfile.write(file[at:min(at + b + 1 - a, at + 65536)])
 
 
 @unittest.skipUnless(FFMPEG, "needs FFmpeg")

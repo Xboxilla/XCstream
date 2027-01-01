@@ -2,7 +2,8 @@
 
 They are files, or parts of files, and players skip in them. So they do not go through the
 live engine: no FFmpeg, no buffer, no Slate. The player's request is made to the provider,
-with the part it asks for (Range), and the answer goes back unchanged.
+with the part it asks for (Range), and the answer goes back unchanged. Only the clock of a
+recording that jumps is put right on the way, see catchup_clock.
 
     kind_of(path)         "other" for catch-up, a movie or an episode, "live" for a channel
     live_channel(path)    the number of the channel in a live address
@@ -19,6 +20,8 @@ Standard library only."""
 import base64, gzip, hashlib, hmac, http.client, os, re, socket, ssl, struct, threading, time, zlib
 from collections import deque
 from urllib.parse import quote, unquote, urljoin, urlsplit
+
+from . import catchup_clock
 
 SILENT = 60      # seconds the provider may say nothing
 SMALL = 4 << 20   # bytes. A part that is not larger than this is one of many, see small_part()
@@ -137,13 +140,15 @@ def carry(player, line, address, silent, log, back, lists=True, turn=None):
     if turn and r.status < 400 and readable and (whole and re.match(rb"[\xef\xbb\xbf\s]*(<[!?a-z]|\{\s*\")", first, re.I) or "text/html" in kind and not whole):
         raise OSError("a page and no video")   # it can have the address in it, and so the login
     at, size = came_from(r)
+    ts = first[:1] == b"G"
+    r, first = catchup_clock.steady(player.path, r, first)
     if part and r.status == 206 and at == part[0]:
         return small_part(player, line, Kept(line, r, player.path, at, first, {k: r.headers[k] for k in ANSWERED if r.headers.get(k)}, size, origin, asked, silent), *part)
     with r:
         player.send_response(r.status)
         for k in ANSWERED:
             if r.headers.get(k) and not (k == "Content-Length" and player.command == "HEAD" and "mpegurl" in kind):   # a list gets another length
-                player.send_header(k, "video/mp2t" if k == "Content-Type" and "mpegurl" in kind and first[:1] == b"G" else r.headers[k])
+                player.send_header(k, "video/mp2t" if k == "Content-Type" and "mpegurl" in kind and ts else r.headers[k])
         player.send_header("Cache-Control", "no-store")
         player.send_header("Connection", "close")
         player.end_headers()
@@ -186,6 +191,7 @@ class Kept:
         """The provider ended it before the end of the file: on from there, if it still is the same file."""
         self.line.hang_up()
         self.r, _ = self.line.fetch(self.origin, {**self.asked, "Range": f"bytes={self.at}-"}, self.silent)
+        self.r, _ = catchup_clock.steady(self.path, self.r)
         return self.r.status == 206 and came_from(self.r) == (self.at, self.size) and all(self.r.headers.get(k) == self.head.get(k) for k in ("ETag", "Last-Modified"))
 
     def leave(self):
