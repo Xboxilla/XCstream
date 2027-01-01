@@ -4496,7 +4496,7 @@ def _rename_pass_through(t: TunerSession, name: str) -> None:
         if t.status != PASS_THROUGH: return
         first = not t.pass_through_named
         t.channel_name, t.pass_through_named = str(name), True
-    if first: log(f"{t.tuner_id}: {name}  STARTED — straight from the provider", "INFO")
+    if first: log(f"{t.tuner_id}: {name}  STARTED", "INFO")
 
 def _audio_label(t: TunerSession) -> str:
     """AAC, or AAC+1 with a second track."""
@@ -12353,7 +12353,8 @@ def _load_launch_config(args, *, interactive: Optional[bool] = None, input_fn=No
             if not exists and path.is_file(): raise ValueError("it is no JSON with settings")
             current = Config.load(str(path), strict=True, environment=False) if exists else Config()
         except ValueError as exc:
-            if providers.listed(path): raise ValueError(f"{str(exc).rstrip('.')}. It has several providers, so correct it by hand: {path}") from None   # saving would lose them
+            if providers.listed(path): raise ValueError(f"{str(exc).rstrip('.')}. It has several providers, and XCstream did not start, so that none is lost. "
+                                                            f"Put the last good copy in its place ({path.name}.bak in the same folder), or correct it by hand: {path}") from None
             current, unread = Config(), _UNREAD.format(path.name, "Q" if args.setup else "Ctrl+C")
         kwargs = {"palette": {"title": B + cC, "banner": DIM, "heading": cC, "success": cG,
                               "notice": DIM, "value": W, "warning": cY, "reset": RST}, "restart_notice": args.setup or again and exists,

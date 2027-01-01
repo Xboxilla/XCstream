@@ -35,7 +35,7 @@ from xcstream.tunercount import LINGER, PIECES, SWITCH, NoTuner, TunerCount
 API = "/player_api.php", "/panel_api.php"
 RENAMED = 6 * 3600   # seconds before the provider is asked again for the names of its groups
 SAME = 1.5      # seconds a player may take to close live when it opens catch-up of the channel, and the other way around
-LINGER = 6, 0.6   # Coaxial keeps a channel that played for less than 5 seconds open at the provider, for 0.4 after the last reader left
+COAXIAL_KEEPS = 6, 0.6   # Coaxial keeps a channel that played for less than 5 seconds open at the provider, for 0.4 after the last reader left
 CLOSING = 8     # seconds to wait at most until the engine has closed a channel that was left
 OF_CATCHUP = {"catchup", "catchup-type", "catchup-days", "catchup-source", "timeshift", "tvg-rec"}
 
@@ -535,8 +535,8 @@ class Players:
             closed = time.monotonic()
             with self.engines_lock:
                 self.engines.remove(address)
-                self.short = {mark: at for mark, at in self.short.items() if closed - at < LINGER[1]}
-                if coaxial.used(self.cfg) and closed - opened < LINGER[0]:
+                self.short = {mark: at for mark, at in self.short.items() if closed - at < COAXIAL_KEEPS[1]}
+                if coaxial.used(self.cfg) and closed - opened < COAXIAL_KEEPS[0]:
                     self.short[address.partition("?")[2]] = closed
 
     def engine_channel(self, h, path):
@@ -559,7 +559,7 @@ class Players:
             channel = self.numbers.get(key[2]) if kind == "catch-up" else None
             mark = self.streams.get(channel) if channel else None
             self.make_room(player, mark)
-            left = self.short.get(mark, -LINGER[1]) + LINGER[1] - time.monotonic()
+            left = self.short.get(mark, -COAXIAL_KEEPS[1]) + COAXIAL_KEEPS[1] - time.monotonic()
             if left > 0:   # else the provider has both for a moment
                 time.sleep(left)
         playing = self.playing.get(key) or self.playing.setdefault(key, Playing(player, kind, item))
