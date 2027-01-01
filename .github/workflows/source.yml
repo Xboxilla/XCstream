@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:   # by release.yml
 permissions:
   contents: read
 jobs:
@@ -45,12 +46,37 @@ jobs:
       - name: Compare against base, not the proposed fingerprints
         if: github.event_name == 'pull_request'
         run: python -IB .qualification/base/validation/verify_protected.py --root .
+      - name: Protected source and archive contract fixtures
+        run: |
+          python -IB validation/verify_protected.py
+          python -B packaging/test_release_verification.py
+
+  # The same tests as validation/check.py, in slices that run side by side. To repeat only one that failed:
+  # "Re-run failed jobs". More slices: add numbers.
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Install source dependencies and validated media pair
         run: |
           python -m pip install -r requirements.txt
-          sudo apt-get update
-          sudo apt-get install -y fonts-dejavu-core
+          # The lists of packages take up to three minutes, so only when it does not work without.
+          font() { sudo apt-get install -y fonts-dejavu-core; }
+          font || { sudo apt-get update && font; }
           PYTHONPATH=packaging python -c "from build import ROOT,binary_arch,install; install('linux-amd64', ROOT/'bin', binary_arch)"
           echo "$PWD/bin" >> "$GITHUB_PATH"
-      - name: Source tests and archive contract fixtures
-        run: python validation/check.py
+      - name: Slice ${{ matrix.slice }} of the source tests
+        run: python -B validation/shard.py ${{ matrix.slice }} ${{ strategy.job-total }} 3   # three processes in each, as most tests wait for video
