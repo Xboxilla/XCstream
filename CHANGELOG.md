@@ -10,8 +10,13 @@
 - XCstream can listen on IPv6 addresses.
 - A tuner is released when the player leaves while there is no video, also during tuning and Slate.
 - Remote lineups and guides are downloaded once an hour instead of every two minutes, while the check interval is at its default.
+- Added movies, episodes and catch-up, passed straight from the provider to the player with skipping. Each takes a tuner and has one connection to the provider, never two. See [integrations](docs/INTEGRATIONS.md#xtream-players).
+- Added an Xtream login for players, for an Xtream or an M3U source, on both ports.
+- Everyone who watches the same lineup channel shares one tuner and one provider connection. This includes HDHomeRun. Direct is unchanged. A player that comes back at once, or changes the channel, does not open a second connection.
+- Added terminal pages for live (`L`), VOD (`V`) and catch-up (`C`).
+- The playlist has the provider's own channel numbers and guide IDs, without `xc-`, and the names of Xtream groups. `/watch/xc-…` works as before. Channels of an M3U without a number or guide ID keep their ID when the list changes. **Those IDs change once.**
+- The playlist has catch-up tags, and movies that play as movies. Commas and single quotes in M3U attributes are read.
 - A downloaded lineup in which no channel has an address, only text such as "Account expired", no longer replaces the last good one.
-- Commas and single quotes in M3U attributes are read, and `#EXTGRP` groups. A logo is kept when the login is only part of a word in its address.
 - Live keeps every audio track that has sound, in the source's order, instead of one.
 - Setup closes or launches by itself 20 seconds after saving, and stops on SIGINT.
 - The start no longer waits for DNS, which took up to two minutes on some Macs.

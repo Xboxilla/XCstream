@@ -433,8 +433,10 @@ def live_playlist(cfg, *, diagnostics=None):
         parts = re.split(r'[/?&=:@]', decoded)
         if any(x in parts or (re.search(r'[/?&=:@]', x) and x in decoded)
                for x in (cfg.xtream_password, cfg.xtream_username)): logo = ''
-        lines += [f'#EXTINF:-1 tvg-chno="{channel}" tvg-id="{clean(item.get("epg_channel_id"))}" '
-                  f'tvg-logo="{clean(logo)}" group-title="{clean(item.get("category_id"))}",{name}',
+        days = str(item.get('tv_archive_duration') or 0).partition('.')[0] if str(item.get('tv_archive') or 0) == '1' else '0'
+        catchup = f' catchup="xc" catchup-days="{days}"' if days.isdecimal() and int(days) and occurrence == 1 else ''
+        lines += [f'#EXTINF:-1 tvg-chno="{channel}" xcstream-num="{clean(item.get("num"))}" tvg-id="{clean(item.get("epg_channel_id"))}" '
+                  f'tvg-logo="{clean(logo)}" group-title="{clean(item.get("category_id"))}"{catchup},{name}',
                   media_url(cfg, 'live', sid, 'ts')]
     if diagnostics is not None:
         diagnostics['catalog_counts'] = (duplicates, unnamed, skipped)

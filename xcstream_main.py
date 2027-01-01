@@ -100,6 +100,7 @@ from xcstream.stall_continuity import (
 from xcstream.ts_coverage import TSCoverageWorker
 from xcstream.ts_handoff import TSContinuityStreamAdapter
 from xcstream.publication_timeline import PublicationTimeline
+from xcstream.players import Players, private as _private_request
 
 try:
     import psutil
@@ -699,6 +700,7 @@ _CONFIG_ENV_OVERRIDES: set[str] = set()
 _PROXY_HTTPD: Optional[ThreadingHTTPServer] = None
 _WEB_HTTPD: Optional[ThreadingHTTPServer] = None
 _UPDATE_SERVICE = None
+_PLAYERS: Optional[Players] = None  # Xtream, movies, catch-up and shared live
 _INSTANCE_LOCK_HANDLE = None
 _INSTANCE_LOCK_FAILURE = ""
 _EXIT_LOCK = threading.Lock()
@@ -3074,6 +3076,8 @@ def load_m3u(path: str, *, issues=None) -> dict:
                     "name": c_name, "url": line, "tvg_id": c_tvgid,
                     "logo": c_logo, "group": c_group, "raw_attrs": c_raw_attrs,
                 }
+                if not c_chno and not c_tvgid:
+                    lineup[ch_id]["by_place"] = True  # see Players.renumber()
                 c_name = ""; c_raw_attrs = {}; c_chno = None; c_tvgid = ""; c_logo = ""; c_group = ""
             elif issues is not None:
                 issues['invalid'] += 1
@@ -3230,11 +3234,16 @@ def _generate_and_write_xcstream_m3u() -> None:
     
     m3u_host = get_public_host()
     epg_url = f"http://{m3u_host}:{CFG.dashboard_port}/epg.xml"
+    if not has_guide(CFG) and _PLAYERS is not None:
+        epg_url = f"http://{m3u_host}:{CFG.dashboard_port}/xmltv.php"  # the provider's own
     lines   = [f'#EXTM3U url-tvg="{epg_url}" x-tvg-url="{epg_url}"']
 
     for ch_id, d in lineup_snap.items():
         name = d.get("name", "Unknown")
         raw_attrs = d.get("raw_attrs", {})
+        endpoint = f"/watch/{quote(str(ch_id), safe='')}"
+        if _PLAYERS is not None:
+            raw_attrs, endpoint = _PLAYERS.entry(ch_id, d, raw_attrs)
         if raw_attrs:
             attr_str = " ".join(f'{k}="{v}"' for k, v in raw_attrs.items())
             extinf   = f"#EXTINF:-1 {attr_str},{name}"
@@ -3242,13 +3251,12 @@ def _generate_and_write_xcstream_m3u() -> None:
             tvg_id = d.get("tvg_id", "")
             logo   = d.get("logo", "")
             group  = d.get("group", "")
-            extinf = f'#EXTINF:-1 tvg-chno="{ch_id}" tvg-id="{tvg_id}" tvg-name="{name}"'
+            number = "" if str(ch_id).startswith("xc-") else f' tvg-chno="{ch_id}"'
+            extinf = f'#EXTINF:-1{number} tvg-id="{tvg_id}" tvg-name="{name}"'
             if group: extinf += f' group-title="{group}"'
             if logo: extinf += f' tvg-logo="{logo}"'
             extinf += f",{name}"
         lines.append(extinf)
-        encoded_id = quote(str(ch_id), safe="")
-        endpoint = f"/watch/{encoded_id}"
         lines.append(f"http://{m3u_host}:{CFG.proxy_port}{endpoint}")
 
     content  = "\n".join(lines) + "\n"
@@ -4065,9 +4073,11 @@ class EPGEngine:
                             stable_signature = _source_file_signature(m3u_path)
                             new_lineup = _load_resolved_lineup(m3u_path, parsed_m3u)
                             if new_lineup:
+                                if _PLAYERS is not None: new_lineup = _PLAYERS.refresh(m3u_path, new_lineup)
                                 with _lineup_lock:
                                     old_count = len(UPSTREAM_LINEUP)
                                     UPSTREAM_LINEUP = new_lineup
+                                    if _PLAYERS is not None: _PLAYERS.use()
                                 delta = len(new_lineup) - old_count
                                 delta_str = f"+{delta}" if delta > 0 else str(delta) if delta < 0 else "±0"
                                 log(
@@ -4257,6 +4267,9 @@ class TunerSession:
     direct_source: Optional[StreamSource] = field(default=None, repr=False)
     native_route: Optional[failover.NativeRoute] = field(default=None, repr=False)
     dispatch_link: Optional[DispatchLink] = field(default=None, repr=False)
+    playing: Optional[object] = field(default=None, repr=False)  # players.Playing of a tuner without an engine
+    pass_through_named: bool = False
+    stream_mark: str = ""  # what is on the channel, for Players.current(): pass_through_named and this are of players.py
     reader_at: Optional[int] = None  # how far the reader is in the ring
     had_picture: bool = False  # in this session
     source_pause: float = 0.0  # and the longest one of the provider, and how many tracks it has
@@ -4418,9 +4431,46 @@ PLAYED_OUT_AFTER = 10.0
 QUICK_REOPENS = 3
 WRAP_WAIT = 2.0  # seconds, see Engine._wait_for_reader()
 
+# A tuner with this status plays a movie, an episode or catch-up. It has no engine, so
+# the Watchdog and recovery leave it alone; its lifecycle stays IDLE.
+PASS_THROUGH = "PASS"
+
+def _take_pass_through(name: str) -> Optional[TunerSession]:
+    """Admit a tuner without an engine, or None when all are in use."""
+    if APP.shutdown_event.is_set(): return None
+    with _state.lock:
+        for i in range(1, CFG.available_tuners + 1):
+            t = _state.tuners[f"T{i}"]
+            with t.lock:
+                if t.status == "IDLE" and t.lifecycle == StreamState.IDLE:
+                    t.status, t.channel_name, t.session_start = PASS_THROUGH, str(name), time.monotonic()
+                    t.playing = getattr(name, "playing", None)
+                    _state.sessions_total += 1
+                    break
+        else:
+            return None
+    return t  # announced by _rename_pass_through(), when its title is known
+
+def _give_pass_through(t: TunerSession) -> None:
+    with t.lock:
+        if t.status != PASS_THROUGH: return  # shutdown took it
+        name, t.channel_name, t.session_start, t.playing, t.pass_through_named, t.status = t.channel_name, "", 0.0, None, False, "IDLE"
+    log(f"{t.tuner_id}: {name}  STOPPED", "INFO")
+
+def _rename_pass_through(t: TunerSession, name: str) -> None:
+    with t.lock:
+        if t.status != PASS_THROUGH: return
+        first = not t.pass_through_named
+        t.channel_name, t.pass_through_named = str(name), True
+    if first: log(f"{t.tuner_id}: {name}  STARTED — straight from the provider", "INFO")
+
 def _audio_label(t: TunerSession) -> str:
     """AAC, or AAC+1 with a second track."""
     return t.last_acodec + (f"+{t.audio_tracks - 1}" if t.audio_tracks > 1 and t.last_acodec != "---" else "")
+
+def _tuner_is_free() -> bool:
+    with _state.lock:
+        return any(t.status == "IDLE" and t.lifecycle == StreamState.IDLE for t in _state.tuners.values())
 
 class EmulatorState:
     def __init__(self, buffer_dir: Path, available_tuners: int) -> None:
@@ -5974,6 +6024,8 @@ def get_tuner_display_status(tstatus: str, secured: bool, session_start: float, 
 
     if tstatus in ("IDLE", "DEAD"):
         return "○  IDLE", DIM, "idle"
+    elif tstatus == "PASS":
+        return f"● VOD {uptime}".rstrip(), cG, "streaming"
     elif tstatus == "STREAMING" and secured:
         return f"● STREAMING {uptime}".rstrip(), cG, "streaming"
     elif tstatus == "STALLED":
@@ -5998,7 +6050,7 @@ def _operator_tuner_status(
 
 def _operator_current_program(status: str, channel_id: str, *, epg_channel_id: Optional[str] = None) -> dict:
     """Return programme metadata only for states where it should be shown."""
-    if status in ("IDLE", "DEAD", "TUNING"):
+    if status in ("IDLE", "DEAD", "TUNING", "PASS"):
         return {}
     return get_current_program(channel_id, epg_channel_id=epg_channel_id)
 
@@ -7457,6 +7509,7 @@ class Engine:
             t.settings          = session_settings
             t.channel_name      = ch_name
             t.upstream_url      = upstream_url
+            t.stream_mark       = ""
             t.direct_source     = source
             t.channel_id        = channel_id
             t.status            = "TUNING"
@@ -7891,6 +7944,8 @@ class Engine:
             # may replace the TunerSession fields before the final Popen gate.
             output_format = t.output_format
             writer_path = t.buffer_file
+            if mode == "UPSTREAM" and t.stream_mark and t.native_route is None and _PLAYERS is not None:
+                t.upstream_url = _PLAYERS.current(t.stream_mark) or t.upstream_url  # the lineup can have another one since
             upstream_url = t.upstream_url
             upstream_proxy = t.direct_source.proxy_url if t.direct_source is not None else ""
             resolved_audio_output = t.resolved_audio_output
@@ -9582,7 +9637,7 @@ class Engine:
                     # producer retirement is draining a full bounded queue.
                     with t.lock:
                         public_failed = (
-                            t.status not in ("IDLE", "DEAD")
+                            t.status not in ("IDLE", "DEAD", "PASS")
                             and t.ts_public_thread is not None
                             and not t.ts_public_thread.is_alive()
                             and not t.ts_public_stop.is_set()
@@ -9593,7 +9648,7 @@ class Engine:
                         Engine._start_ts_public_writer(t, public_session, public_settings)
                     with t.lock:
                         if (
-                            t.status in ("IDLE", "DEAD")
+                            t.status in ("IDLE", "DEAD", "PASS")
                             or t.lifecycle == StreamState.TERMINATING
                             or t.cleanup_scheduled
                         ):
@@ -9928,6 +9983,16 @@ class _QuietServer(ThreadingHTTPServer):
 #  HTTP PROXY CORE
 # ══════════════════════════════════════════════════════════════════════════════
 
+def _answer_posted_login(handler) -> bool:
+    """Some Xtream players send their login with POST. Nothing else is posted here."""
+    if _PLAYERS is None or urlsplit(handler.path).path not in ("/player_api.php", "/panel_api.php"):
+        return False
+    size = handler.headers.get("Content-Length") or "0"
+    if not size.isdigit() or int(size) > 65536:
+        return False
+    return _PLAYERS.handle(handler, handler.rfile.read(int(size)).decode("utf-8", "replace"))
+
+
 class XCstreamProxyHandler(BaseHTTPRequestHandler):
     timeout = 15
 
@@ -9960,8 +10025,8 @@ class XCstreamProxyHandler(BaseHTTPRequestHandler):
         _http_log_write("ERROR", format % args, self.client_address[0])
         
     def log_request(self, code="-", size="-") -> None:
-        if urlsplit(self.path).path.startswith(("/live/", "/movie/", "/series/", "/timeshift/")) or urlsplit(self.path).path in ("/player_api.php", "/get.php", "/xmltv.php"):
-            # Retired credential-bearing routes remain redacted even on 404.
+        if _private_request(getattr(self, "path", "")):
+            # Credential-bearing routes are redacted, even on 404.
             _http_log_write("REQ", f"Xtream request {code} {size}", self.client_address[0])
             return
         _http_log_write("REQ", f'"{self.requestline}" {code} {size}', self.client_address[0])
@@ -9976,8 +10041,19 @@ class XCstreamProxyHandler(BaseHTTPRequestHandler):
             elif request_path in ("/playlist.m3u", "/"): self._serve_playlist()
             elif request_path == "/health":            self._serve_health()
             elif request_path.startswith("/watch/"):
-                if CFG.standard_m3u_enabled:self._handle_stream(request_path)
-                else:self._send_plain(404,b"")
+                if not CFG.standard_m3u_enabled:self._send_plain(404,b"")
+                elif _PLAYERS is None:self._handle_stream(request_path)
+                else:self._watch_shared(request_path)
+            elif _PLAYERS is not None and request_path.startswith("/engine/"):
+                # Shared live asks here once for each channel, whoever watches it.
+                raw = _PLAYERS.engine_channel(self, request_path)
+                if raw is None:self._send_plain(404,b"")
+                else:
+                    self.stream_mark = urlsplit(self.path).query  # _PLAYERS made it
+                    with _PLAYERS.engine(_PLAYERS.engine_address(self.path)):
+                        self._handle_stream("/watch/" + raw)
+            elif _PLAYERS is not None and _PLAYERS.handle(self):
+                pass
             else:
                 self.send_response(404)
                 self.end_headers()
@@ -10012,6 +10088,19 @@ class XCstreamProxyHandler(BaseHTTPRequestHandler):
         # Playlist, health, and stream resources share GET dispatch; their
         # writers suppress bodies when the command is HEAD.
         self.do_GET()
+
+    def do_POST(self) -> None:
+        if not _answer_posted_login(self):
+            self.send_error(501)  # as without this method
+
+    def _watch_shared(self, request_path: str) -> None:
+        channel_id = self._decode_channel_id(request_path.split("/watch/", 1)[-1].strip("/"))
+        with _lineup_lock:
+            known = channel_id in UPSTREAM_LINEUP
+        if not channel_id or not known:
+            self._reject_missing_channel(channel_id or request_path)
+            return
+        _PLAYERS.watch(self, channel_id)
 
     def do_OPTIONS(self) -> None:
         request_path = urlsplit(self.path).path
@@ -10170,6 +10259,9 @@ class XCstreamProxyHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "video/mp2t")
             self.send_header("Content-Length", "0")
             self.end_headers()
+            return
+        if _PLAYERS is not None:  # shares the tuner with everyone on the channel
+            _PLAYERS.watch(self, channel.channel_id)
             return
         self._handle_stream(
             f"/watch/{quote(channel.channel_id, safe='')}",
@@ -10401,6 +10493,7 @@ class XCstreamProxyHandler(BaseHTTPRequestHandler):
                     output_format="ts",
                     **({"source": source} if source is not None else {"lineup_entry": lineup_entry}),
                 )
+                t_sess.stream_mark = getattr(self, "stream_mark", "")
             except Exception as exc:
                 tuner = _state.tuners[assigned_tuner]
                 Engine._rollback_start_failure(
@@ -10696,9 +10789,13 @@ def _terminal_table_lines(snaps: list[dict], columns: int) -> list[str]:
         recoveries = _session_count_text(s["recoveries"], 9, "↻")
         values = [DIM + s["tid"] + RST, color + status + RST, color + elapsed + RST,
                   DIM + absorbed + RST, DIM + recoveries + RST, "", "", "", "", ""]
-        if s["status"] not in ("IDLE", "DEAD"):
+        playing = s.get("playing")
+        if playing is not None:   # it has a page of its own
+            color = _PAGE_COLOR[playing.page]
+            values[1:3] = [f"{color}● {playing.page} {RST}{DIM}{playing.page[0]}{RST}", color + elapsed + RST]
+        elif s["status"] not in ("IDLE", "DEAD"):
             title = s["title"] if s["status"] in ("STREAMING", "STALLED", "OUTAGE") else ""
-            codec = f'{s["vcodec"]}/{s["acodec"]}' if s["status"] != "TUNING" or (s["vcodec"], s["acodec"]) != ("---", "---") else ""
+            codec = f'{s["vcodec"]}/{s["acodec"]}' if s["status"] not in ("TUNING", "PASS") or (s["vcodec"], s["acodec"]) != ("---", "---") else ""
             mbps = s["bps"] * 8 / 1_000_000.0
             rate = (f"{int(mbps)}" if mbps >= 10 else f"{mbps:.1f}") if mbps > 0 else ""
             values[5:] = [cC + _display_text(s["channel"] or "") + RST, W + _display_text(title) + RST,
@@ -10708,7 +10805,82 @@ def _terminal_table_lines(snaps: list[dict], columns: int) -> list[str]:
     lines.append(rule)
     return lines
 
+# The pages of the terminal and the keys that open them. A tuner is one line at the
+# provider, whichever page shows it, so the count of them is above every page.
+_PAGES = (("L", "LIVE", "Live"), ("V", "VOD", "VOD"), ("C", "CATCH-UP", "Catch-up"))
+_PAGE_COLOR = {"LIVE": cG, "VOD": "\033[95m", "CATCH-UP": "\033[94m"}
+_hud_page = "LIVE"
+
+
+def _terminal_tabs(counts: dict, page: str) -> str:
+    tabs = [(f"\033[7m{_PAGE_COLOR[name]}" if name == page else _PAGE_COLOR[name] if counts.get(name) else DIM)
+            + f" {key}  {label} {counts.get(name, 0)} " + RST for key, name, label in _PAGES]
+    return "  " + "  ".join(tabs)
+
+def _terminal_page_lines(rows: list[dict], page: str, columns: int, height: int) -> list[str]:
+    """The table of VOD or catch-up. Titles get all the room the other columns leave."""
+    available = max(0, columns - 4)
+    bar = 16 if available >= 110 else 0
+    if page == "VOD":
+        head = ("ID", "TIME", "TYPE", "TITLE", "PLAYER", "POSITION", "", "MBPS")
+        fixed, flexible = [4, 7, 8, 0, 15, bar or 8, 4 if bar else 0, 5], {3: 1.0}
+    else:
+        head = ("ID", "TIME", "SHOW", "CHANNEL", "AIRED", "PLAYER", "POSITION", "", "MBPS")
+        fixed, flexible = [4, 7, 0, 0, 17, 15, bar or 8, 4 if bar else 0, 5], {2: 0.62, 3: 0.38}
+    # In a narrow terminal the title is worth more than the player, and that more than when it aired.
+    for name in ("PLAYER", "AIRED", "TYPE"):
+        if available - sum(fixed) - len(fixed) < 30 and name in head:
+            fixed[head.index(name)] = 0
+    room = max(0, available - sum(fixed) - (len(fixed) - 1))
+    widths = [int(room * flexible[i]) if i in flexible else w for i, w in enumerate(fixed)]
+    widths[min(flexible)] += room - sum(widths[i] for i in flexible)
+    def row(values):
+        return "  " + " ".join(_terminal_fit(v, w, right=i == len(widths) - 1) for i, (v, w) in enumerate(zip(values, widths)))
+    rule = "  " + DIM + "─" * available + RST
+    lines = [rule, row([DIM + h + RST for h in head]), rule]
+    color = _PAGE_COLOR[page]
+    for r in rows:
+        part = r["part"]
+        percent = "" if part is None else f"{part * 100:.0f}%"
+        gauge = "" if part is None or not bar else "\033[38;5;255m" + "▇" * round(part * bar) + "\033[38;5;238m" + "▇" * (bar - round(part * bar)) + RST
+        mbps = r["speed"] * 8 / 1e6
+        position = [gauge, DIM + percent + RST] if bar else [DIM + percent + RST, ""]
+        end = [DIM + r["player"] + RST, *position, cG + (f"{mbps:.0f}" if mbps >= 10 else f"{mbps:.1f}" if mbps > 0.05 else "") + RST]
+        begin = [DIM + r["tid"] + RST, color + _status_elapsed(r["since"]) + RST]
+        if page == "VOD":
+            lines.append(row([*begin, DIM + r["kind"].capitalize() + RST, W + _display_text(r["title"]) + RST, *end]))
+        else:
+            lines.append(row([*begin, W + _display_text(r["show"] or r["title"]) + RST, cC + _display_text(r["channel"]) + RST, DIM + r["aired"] + RST, *end]))
+    if not rows:
+        lines.append(f"  {DIM}" + ("No movie or episode is playing." if page == "VOD" else "No catch-up is playing.") + RST)
+    lines += [""] * (height + 3 - len(lines))
+    return lines + [rule]
+
+def _hud_wait(seconds: float) -> bool:
+    """As APP.wait(), but a key that opens a page ends it."""
+    global _hud_page
+    protection = globals().get("_terminal_protection")
+    if not _hud_keys or protection is None:
+        return APP.wait(seconds)
+    until = time.monotonic() + seconds
+    while not APP.shutdown_event.is_set():
+        left = until - time.monotonic()
+        if left <= 0: return False
+        pressed = protection.key(min(left, 0.25)).upper()
+        names = [name for _, name, _ in _PAGES]
+        for key, name, _ in _PAGES:
+            if key in pressed and not pressed.startswith("\x1b"):
+                _hud_page = name
+                return False
+        if pressed == "\t":
+            _hud_page = names[(names.index(_hud_page) + 1) % len(names)]
+            return False
+    return True
+
+_hud_keys = False
+
 def terminal_hud_loop() -> None:
+    global _hud_keys
     if not sys.stdout.isatty():
         log("Non-TTY environment detected — disabling terminal HUD", "NOTE")
         return
@@ -10717,6 +10889,8 @@ def terminal_hud_loop() -> None:
         out = _terminal_fit(line, min(max_w, _terminal_width(line)))
         sys.stdout.write(f"\r\033[2K{out}{RST}\n")
 
+    if _PLAYERS is not None and globals().get("_terminal_protection") is not None:
+        _hud_keys = _terminal_protection.read_keys()
     sys.stdout.write("\033[?25l\033[?7l\033[r\033[2J\033[H")
     _last_hud_exc = ""
 
@@ -10803,6 +10977,7 @@ def terminal_hud_loop() -> None:
                         "vcodec":    t.slate_vcodec if t.slate_since is not None else t.last_vcodec,
                         "acodec":    t.slate_acodec if t.slate_since is not None else _audio_label(t),
                         "bps":       t.slate_bps if t.slate_since is not None else t.stream_bps,
+                        "playing":   t.playing if t.status == PASS_THROUGH else None,
                     })
 
             snaps = []
@@ -10819,7 +10994,19 @@ def terminal_hud_loop() -> None:
                     "prog_e": programme.get("stop", 0.0),
                 })
 
-            for line in _terminal_table_lines(snaps, actual_cols):
+            page = _hud_page if _PLAYERS is not None else "LIVE"
+            if _PLAYERS is not None:
+                counts = {}
+                for raw in _raw_hud:
+                    if raw["status"] not in ("IDLE", "DEAD"):
+                        name = raw["playing"].page if raw["playing"] else "LIVE"
+                        counts[name] = counts.get(name, 0) + 1
+                print_safe(_terminal_tabs(counts, page), actual_cols)
+            table = _terminal_table_lines(snaps, actual_cols) if page == "LIVE" else _terminal_page_lines(
+                [dict(tid=raw["tid"], since=raw["sess"], kind=p.kind, title=p.title, show=p.show, channel=p.channel,
+                      aired=p.aired, player=p.player, part=p.part(), speed=p.speed())
+                 for raw in _raw_hud if (p := raw["playing"]) and p.page == page], page, actual_cols, len(snaps))
+            for line in table:
                 print_safe(line, actual_cols)
             print_safe(f"  {DIM}RECENT EVENTS{RST}", actual_cols)
 
@@ -10841,7 +11028,7 @@ def terminal_hud_loop() -> None:
 
             sys.stdout.write("\033[J")
             sys.stdout.flush()
-            if APP.wait(CFG.hud_refresh_secs):
+            if _hud_wait(CFG.hud_refresh_secs):
                 break
         except Exception as exc:
             err_str = f"{type(exc).__name__}: {exc}"
@@ -10849,7 +11036,7 @@ def terminal_hud_loop() -> None:
                 _last_hud_exc = err_str
                 try: log(f"HUD render error — {err_str}", "WARN", hud_silent=True)
                 except Exception: pass
-            if APP.wait(CFG.hud_refresh_secs):
+            if _hud_wait(CFG.hud_refresh_secs):
                 break
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -10884,6 +11071,7 @@ def _build_status_dict() -> dict:
                 "session_recoveries": t.session_recoveries,
                 "session_absorbed": t.session_absorbed,
                 "tuner":          t,
+                "playing":        t.playing if t.status == PASS_THROUGH else None,
             })
         backend_faults    = _state.total_backend_faults
         total_drops       = _state.total_downstream_drops
@@ -10903,6 +11091,13 @@ def _build_status_dict() -> dict:
 
         # Centralized explicit state calculation
         hud_text, elapsed, _, status_class = _operator_status_fields(r["status"], r["secured"], r["sess"], r["stall_s"], r["slate_s"])
+
+        playing = r["playing"]
+        if playing is not None:
+            hud_text = f"● {playing.page}"
+            r["channel"] = playing.channel if playing.page == "CATCH-UP" else playing.kind.capitalize()
+            programme = {"title": f"{playing.show}, {playing.aired}" if playing.show else playing.title}
+            r["bps"] = playing.speed()
 
         tuner_snaps.append({
             "id":             r["id"],
@@ -11153,7 +11348,7 @@ def _render_dashboard() -> str:
         }.get(s["status_class"], "#8b949e")
 
         codec = (f"{_h(s['video_codec'])}/{_h(s['audio_codec'])}" if s["status"] not in ("IDLE", "DEAD")
-                 and (s["status"] != "TUNING" or s["video_codec"] != "---" or s["audio_codec"] != "---") else "")
+                 and (s["status"] not in ("TUNING", "PASS") or s["video_codec"] != "---" or s["audio_codec"] != "---") else "")
         bps_s = fmt_bps_html(s["bps"]) if s["status"] not in ("IDLE", "DEAD") else ""
         bar = (
             prog_bar_html(s["progress_start"], s["progress_end"])
@@ -11289,7 +11484,7 @@ function applyData(d){{
 
   const rows=d.tuners.map(t=>{{
     const sc = STATUS_COLORS[t.status_class] || '#8b949e';
-    const codec=(!['IDLE','DEAD'].includes(t.status)&&(t.status!=='TUNING'||t.video_codec!=='---'||t.audio_codec!=='---'))
+    const codec=(!['IDLE','DEAD'].includes(t.status)&&(!['TUNING','PASS'].includes(t.status)||t.video_codec!=='---'||t.audio_codec!=='---'))
       ?esc(t.video_codec)+'/'+esc(t.audio_codec):'';
     const bps=!['IDLE','DEAD'].includes(t.status)?fmtMbps(t.bps):'';
     const bar=['IDLE','DEAD','TUNING'].includes(t.status)
@@ -11359,6 +11554,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         _http_log_write("ERROR", format % args, self.client_address[0])
         
     def log_request(self, code="-", size="-") -> None:
+        if _private_request(getattr(self, "path", "")):
+            _http_log_write("REQ", f"Xtream request {code} {size}", self.client_address[0])
+            return
         safe_request = re.sub(
             r"([?&]access=)[^&\s]+",
             r"\1<redacted>",
@@ -11478,6 +11676,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         "version": VERSION,
                     },
                 )
+            elif _PLAYERS is not None and _PLAYERS.handle(self):
+                pass
             else:
                 self._send_bytes(404, b"Not found", "text/plain; charset=utf-8")
         except _CLIENT_DISCONNECT_TYPES: pass
@@ -11490,7 +11690,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_POST(self) -> None:
-        self._send_bytes(404, b"Not found", "text/plain; charset=utf-8")
+        if not _answer_posted_login(self):
+            self._send_bytes(404, b"Not found", "text/plain; charset=utf-8")
 
 # ══════════════════════════════════════════════════════════════════════════════
 #  SHUTDOWN
@@ -12159,6 +12360,15 @@ if __name__ == "__main__":
     DAEMON_START_TIME = datetime.now()
     if has_lineup(CFG):
         UPSTREAM_LINEUP = _load_initial_lineup()
+        if CFG.standard_m3u_enabled or CFG.hdhomerun_enabled:
+            _engine_host = CFG.server_host if CFG.server_host not in ("", "0.0.0.0", "::") else "127.0.0.1"
+            _PLAYERS = Players(
+                CFG, APP_DATA_DIR, f"http://{f'[{_engine_host}]' if ':' in _engine_host else _engine_host}:{CFG.proxy_port}",
+                take=_take_pass_through, give=_give_pass_through, rename=_rename_pass_through,
+                free=_tuner_is_free, guide=lambda: _PUBLISHED_XMLTV, rewrite=generate_and_write_xcstream_m3u,
+                log=lambda message: log(message, "WARN", hud_silent=True))
+            UPSTREAM_LINEUP = _PLAYERS.refresh(_INITIAL_M3U_SNAPSHOT[1] if _INITIAL_M3U_SNAPSHOT else None, UPSTREAM_LINEUP)
+            _PLAYERS.use()
         generate_and_write_xcstream_m3u()
         if failover.active(CFG) == 'XCstream':
             _state.native_pool = failover.NativePool(CFG)
