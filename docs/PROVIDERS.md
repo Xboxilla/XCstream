@@ -46,7 +46,7 @@ providers/<folder>/XCstream.json   another one, with the same settings as in CON
 
 ## With environment variables
 
-These are for the first provider only: `XC_COAXIAL`, `XC_COAXIAL_PASSWORD`, `XC_M3U_PATH`, `XC_XML_PATH`, `XC_XMLTV_PATH`, `XC_LIVE_SOURCE`, `XC_EPG_SOURCE`, all `XC_XTREAM_…`, `XC_PROXY_PORT`, `XC_DASHBOARD_PORT`, `XC_AVAILABLE_TUNERS`, `XC_BUFFER_DIR`, `XC_LOG_FILE`, `XC_DIRECT_ENABLED`, `XC_HDHOMERUN`, `XC_HDHOMERUN_ENABLED` and `XC_STANDARD_M3U_ENABLED`. All others are for every provider.
+These are for the first provider only: `XC_COAXIAL`, `XC_COAXIAL_PASSWORD`, `XC_M3U_PATH`, `XC_XML_PATH`, `XC_XMLTV_PATH`, `XC_LIVE_SOURCE`, `XC_EPG_SOURCE`, all `XC_XTREAM_…`, `XC_PROXY_PORT`, `XC_DASHBOARD_PORT`, `XC_PLAYER_PASSWORD`, `XC_AVAILABLE_TUNERS`, `XC_BUFFER_DIR`, `XC_LOG_FILE`, `XC_DIRECT_ENABLED`, `XC_HDHOMERUN`, `XC_HDHOMERUN_ENABLED` and `XC_STANDARD_M3U_ENABLED`. All others are for every provider.
 
 ## How it works
 

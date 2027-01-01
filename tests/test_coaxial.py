@@ -517,7 +517,7 @@ class Running(Program, unittest.TestCase):
         folder = cls.dir / "providers" / "two"
         folder.mkdir(parents=True)
         common = dict(live_source="xtream", coaxial=cls.page.where, xtream_server="http://127.0.0.1:1", xtream_username="old", xtream_password="word", epg_source="none", epg_poll_interval=5)
-        (folder / "XCstream.json").write_text(json.dumps(dict(common, coaxial_provider="Two", provider_name="Two", proxy_port=cls.ports[0], dashboard_port=cls.ports[1], buffer_dir=str(folder / "buffer"),
+        (folder / "XCstream.json").write_text(json.dumps(dict(common, coaxial_provider="Two", provider_name="Two", player_password="any", proxy_port=cls.ports[0], dashboard_port=cls.ports[1], buffer_dir=str(folder / "buffer"),
                                                               log_file=str(folder / "log"), ffmpeg_path=FFMPEG,
                                                               ffprobe_path=str(Path(FFMPEG).with_name("ffprobe")))))
         return dict(common, coaxial_provider="One", provider_name="One", providers=[dict(name="Two", folder="two")])

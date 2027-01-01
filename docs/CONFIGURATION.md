@@ -30,7 +30,7 @@ The left column uses JSON keys. A dash means no corresponding setting in the run
 | Key | Environment | Default and valid input |
 |---|---|---|
 | `server_host` | `XC_SERVER_HOST` | `0.0.0.0`; local bind address. `::` accepts IPv4 and IPv6 |
-| `player_password` | `XC_PLAYER_PASSWORD` | Made at random, 7 letters and numbers. What players sign in with. Setup only makes random ones, so that no two providers share one. `any` accepts every password: only for a single provider |
+| `player_password` | `XC_PLAYER_PASSWORD` | Made at random, 7 letters and numbers. What players sign in with. Setup only makes random ones, so that no two providers share one. `any` accepts every password: only for a single provider. The variable counts for the first provider only |
 | `m3u_host` | `XC_M3U_HOST` | Empty: automatic advertised host; use a reachable host, not a URL |
 | `proxy_port` | `XC_PROXY_PORT` | 5004; 1–65535 |
 | `dashboard_port` | `XC_DASHBOARD_PORT` | 5005; 1–65535, different from streaming |

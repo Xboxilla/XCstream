@@ -332,7 +332,7 @@ class RunningTests(unittest.TestCase):
                 where = inner.dir / "providers" / "two"
                 where.mkdir(parents=True)
                 (where / "XCstream.json").write_text(json.dumps(dict(
-                    proxy_port=cls.ports[0], dashboard_port=cls.ports[1], available_tuners=3, buffer_dir=str(where / "buffer"), log_file=str(where / "log"),
+                    player_password="any", proxy_port=cls.ports[0], dashboard_port=cls.ports[1], available_tuners=3, buffer_dir=str(where / "buffer"), log_file=str(where / "log"),
                     ffmpeg_path=FFMPEG, ffprobe_path=str(Path(FFMPEG).with_name("ffprobe")), live_source="xtream", xtream_server=cls.two.here,
                     xtream_username="me", xtream_password="word", epg_source="xtream")))
                 return dict(XtreamSource.source.__func__(inner), provider_name="One", providers=[dict(name="Two", folder="two")])

@@ -188,7 +188,7 @@ class Program:
         log = cls.dir / "log"
         for _ in range(300):
             try:
-                if cls.get(cls.READY)[0] == 200:
+                if cls.get(cls.READY)[0] == 200 and cls.program.poll() is None:   # else another test's program answers at this port
                     return
             except OSError:
                 pass

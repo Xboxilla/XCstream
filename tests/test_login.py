@@ -107,7 +107,7 @@ class Alone(unittest.TestCase):
 class Running(unittest.TestCase):
     def test_each_provider_is_behind_its_own(self):
         class Main(test_players.XtreamSource):
-            ENV = {"XC_PLAYER_PASSWORD": ""}
+            ENV = {"XC_PLAYER_PASSWORD": "first77"}   # counts for the first provider only
 
             @classmethod
             def source(inner):
@@ -124,7 +124,7 @@ class Running(unittest.TestCase):
         end = time.time() + 60
         while time.time() < end and not ((word := read("providers/two/XCstream.json")) and b'"auth":1' in sign_in("two", word)[1].replace(b" ", b"")):
             time.sleep(0.3)
-        words = {"xcstream": read("XCstream.json"), "two": read("providers/two/XCstream.json")}
+        words = {"xcstream": "first77", "two": read("providers/two/XCstream.json")}
         self.assertNotEqual(words["xcstream"], words["two"])
         for user, word in words.items():
             other = words["two" if user == "xcstream" else "xcstream"]
@@ -141,6 +141,10 @@ class Running(unittest.TestCase):
             self.assertIn(f"/live/{user}/{word}/71.ts\n", text)
             self.assertNotIn(other, text)
         self.assertEqual(Main.get("/p/two/playlist.m3u")[0], 403)
+        for path in ("/playlist.m3u", "/m3u", "/epg.xml"):   # the first one's are open, but not to who asks for another by a wrong name
+            self.assertEqual(Main.get(f"{path}?username=tow&password={words['two']}")[0], 403)
+            for right in ("", "?username=xcstream", f"?username=old&password={words['xcstream']}"):
+                self.assertEqual(Main.get(path + right)[0], 200, path + right)
         self.assertEqual(Main.get(f"/p/two/playlist.m3u?password={words['two']}")[0], 200)
         log = (Main.dir / "log").read_text() + (Main.dir / "providers/two/log").read_text()
         for word in words.values():

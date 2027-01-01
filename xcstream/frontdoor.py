@@ -40,6 +40,7 @@ FRONT = "XCstream-Front"   # tells a provider's process at which address and by 
 API = "/player_api.php", "/panel_api.php"
 ASKED_BY_QUERY = {**{path: path for path in (*API, "/get.php", "/xmltv.php", "/streaming/timeshift.php")},
                   "/playlist.m3u": "/get.php", "/m3u": "/get.php", "/epg.xml": "/xmltv.php"}
+OPEN = "/playlist.m3u", "/m3u", "/epg.xml"   # of the first provider without a login
 SHORT = re.compile(r"/p/([^/?#]+)(?:(/(?:playlist\.m3u|epg\.xml))(?=[?#]|$)|(/(?:watch|piece)/.+|/dashboard$|/api/status\.json$))")
 OURS = b"host", b"connection", b"x-forwarded-for", FRONT.lower().encode()   # lines of a head that are written anew
 END = re.compile(rb"\n\r?\n")
@@ -150,11 +151,12 @@ class Refused(Exception):
 
 class FrontDoor:
     """`specs` is the list of the settings file, `processes` has the Provider of each, `ports` are the two
-    that players know, and `host()` is the name of this computer for them."""
+    that players know, and `host()` is the name of this computer for them.
+    `first()` is the user name and the password of the first provider."""
 
-    def __init__(self, specs, processes, ports, host):
+    def __init__(self, specs, processes, ports, host, first=None):
         self.providers = {name: (name, p) for names in (automatic_names(specs), user_names(specs)) for name, p in zip(names, processes)}
-        self.ports, self.host = ports, host
+        self.ports, self.host, self.first = ports, host, first
 
     def open(self, server):
         """Before `server`, one of the two, begins to answer."""
@@ -206,6 +208,11 @@ class FrontDoor:
         else:
             user = parts[1] if kind_of(path) == "live" else ""
         found = self.providers.get((user if path in ASKED_BY_QUERY else unquote(user)).strip().casefold())
+        if not found and user and self.first and path in OPEN:
+            # These are open, and the first one's has its password in it. Who asks for somebody else by name must not get it.
+            name, word = self.first()
+            if user.strip().casefold() not in (name, FIRST) and word and query.get("password", [""])[0] != word:
+                raise Refused(403, "No provider has this user name.")
         return found and (found, method, there, version)
 
     def carry(self, player, address, found, method, there, version, until):

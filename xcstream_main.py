@@ -12769,7 +12769,8 @@ if __name__ == "__main__":
             )
 
     _PROXY_HTTPD = _PROXY_HTTPD or _QuietServer((CFG.server_host, CFG.proxy_port), XCstreamProxyHandler)
-    _front_door = frontdoor.FrontDoor(providers.with_users(_ACTIVE_CONFIG_PATH, CFG.providers), _PROVIDERS.all, (CFG.proxy_port, CFG.dashboard_port), get_public_host) if _PROVIDERS else None
+    _front_door = frontdoor.FrontDoor(providers.with_users(_ACTIVE_CONFIG_PATH, CFG.providers), _PROVIDERS.all, (CFG.proxy_port, CFG.dashboard_port), get_public_host,
+                                       lambda: (frontdoor.first_user(CFG), login.word_in(CFG))) if _PROVIDERS else None
     if _front_door: _front_door.open(_PROXY_HTTPD)
     elif os.environ.get(providers.CHILD): _PROXY_HTTPD.socket.listen(frontdoor.WAITING)   # all players come from there
     if APP.start_worker("proxy-http", _PROXY_HTTPD.serve_forever) is None:
