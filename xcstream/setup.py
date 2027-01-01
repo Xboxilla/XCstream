@@ -324,7 +324,7 @@ class GuideVerificationError(ValueError):
     def __init__(self, kind, status=None, *, subject='Guide'):
         guide = subject == 'Guide'
         messages = {
-            'empty': 'No usable programmes found.' if guide else 'No usable channels found.',
+            'empty': 'No usable programs found.' if guide else 'No usable channels found.',
             'timeout': 'Request timed out.',
             'transport': 'Could not retrieve ' + ('guide.' if guide else 'source.'),
             'auth': 'Authentication or access denied.',
@@ -534,5 +534,5 @@ def terminal_setup(config, path: Path, validate, *, input_fn=input, output=print
         if ui.url_warning: output(ui.url_warning)
         if first_run and result is None: output('Configuration saved. XCstream not started.')
     elif result is None:
-        output('Setup cancelled.')
+        output('Setup closed. Nothing was saved.')
     return result
