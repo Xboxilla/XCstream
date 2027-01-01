@@ -9,6 +9,7 @@ import shutil
 import subprocess
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from xcstream.input_sources import has_lineup
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,3 +90,14 @@ class WebMetricSpacingTests(unittest.TestCase):
                                      ('RED','OUTAGE','#f85149')):
             html = self.env['_render_web_status_line'](self.status() | dict(health=health))
             self.assertIn(f'<span><span id="health-dot" style="color:{color}">●</span><span id="health-lbl" style="color:{color}">{label:<8}</span></span>', html)
+
+    def test_an_empty_lineup_is_amber(self):
+        for n, color in ((0, '#d29922'), (7, '#c9d1d9')):
+            html = self.env['_render_web_status_line'](self.status(n))
+            self.assertIn(f'<span id="sb-lineup" style="color:{color}">{n}</span>', html)
+            self.assertEqual(self.value(html, 'health-lbl').strip(), 'NOMINAL')
+        node = os.environ.get('NODE_BINARY') or shutil.which('node')
+        self.assertTrue(node, 'Node.js required for JavaScript execution')
+        script = ("const elements={};const document={getElementById:id=>elements[id]||(elements[id]={style:{}})};\n" + self.env['_web_status_script']()
+                  + ';applyWebStatus(' + json.dumps(self.status(0) | dict(version='1', uptime='')) + ');const l=elements["sb-lineup"],h=elements["health-lbl"];console.log(l.textContent+l.style.color+h.textContent+h.style.color)')
+        self.assertEqual(subprocess.check_output([node, '-e', script], text=True, timeout=10).strip(), '0#d29922NOMINAL #3fb950')

@@ -195,6 +195,7 @@ class RemoteInputTests(unittest.TestCase):
             cfg,exit_=load(args,interactive=False)
         self.assertEqual(cfg.xtream_server,self.url);self.assertFalse(exit_)
 
+    @patch('xcstream.input_sources.SOURCE_INTERVAL', 0)  # each cycle downloads
     def test_wrong_credentials_do_not_exit_or_replace_cached_lineup(self):
         load=self.m['_load_initial_lineup'];logger=Mock()
         with patch.dict(load.__globals__,CFG=self.cfg,APP_DATA_DIR=self.root,log=logger):
@@ -222,6 +223,7 @@ class RemoteInputTests(unittest.TestCase):
             self.assertEqual(load(),good)
             self.assertIn('Provider unavailable',logger.call_args.args[0])
 
+    @patch('xcstream.input_sources.SOURCE_INTERVAL', 0)  # each cycle downloads
     def test_offline_start_services_scheduled_reacquisition_and_real_watch(self):
         m=self.m;g=m['_load_initial_lineup'].__globals__
         from xcstream.media_tools import discover_pair

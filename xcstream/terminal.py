@@ -61,6 +61,40 @@ class TerminalProtection:
         except (OSError, ValueError, termios.error):
             return  # Nonstandard terminal; never affect headless startup.
 
+    def read_keys(self):
+        """Single keys instead of lines, and none of them shown. restore() undoes it. False without a keyboard."""
+        if not self.stream.isatty(): return False
+        if os.name == 'nt': return True
+        import termios
+        try:
+            fd = self.stream.fileno()
+            attributes = termios.tcgetattr(fd)
+            attributes[3] &= ~(termios.ICANON | termios.ECHO)
+            attributes[6][termios.VMIN], attributes[6][termios.VTIME] = 1, 0
+            termios.tcsetattr(fd, termios.TCSANOW, attributes)
+            return True
+        except (OSError, ValueError, termios.error):
+            return False
+
+    def key(self, seconds):
+        """The next key, or '' when none comes in this time."""
+        if os.name == 'nt':
+            import msvcrt, time
+            until = time.monotonic() + seconds
+            while not msvcrt.kbhit():
+                if time.monotonic() >= until: return ''
+                time.sleep(.05)
+            return msvcrt.getwch()
+        import select, time
+        try:
+            if not select.select([self.stream.fileno()], [], [], seconds)[0]: return ''
+            data = os.read(self.stream.fileno(), 64)
+        except (OSError, ValueError):
+            time.sleep(seconds)
+            return ''
+        if not data: time.sleep(seconds)   # the terminal is gone
+        return data.decode('ascii', 'ignore')
+
     def restore(self):
         if self.saved is None:
             return

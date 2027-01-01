@@ -72,7 +72,7 @@ DESCRIPTIONS = {
     'Backup': 'Configure a backup source.',
     'Backup Source': 'Choose where XCstream gets its backup channels.',
     'Source': 'Choose where XCstream gets its channel lineup.',
-    'Guide': 'Optional programme information for connected clients.',
+    'Guide': 'Optional program information for connected clients.',
     'Tuners': SECTIONS['Tuners'][0],
     'Network': 'Addresses and ports used by media servers and browsers.',
     'Buffer Storage': SECTIONS['Buffering'][0],
@@ -136,10 +136,12 @@ class SetupApplication:
         self.check_cancel = None
         self._media_checked = False
         self._pending_source = None
+        self._typed = None          # a login that did not work, to be corrected
         self._reconcile = None
         self._guide_checks = {}
         self._guide_sizes = {}
         self._launch_requested = False
+        self.leaves = terminal_input is None  # after saving
         self.textbox = TextArea(height=1, multiline=False, wrap_lines=False,
             password=Condition(self.private_editor),
             read_only=Condition(lambda: self.busy or self.too_small()),
@@ -383,7 +385,9 @@ class SetupApplication:
             return [(label,'✓' if bool(c.custom_slate_video)==custom else '',custom)
                     for label,custom in (('Default Slate',False),('Custom Slate',True))]
         if name == 'Source unavailable':
-            return [(label,'',i) for i,label in enumerate(('Try Again','Change Source','Continue Without Verification'))]
+            return [(label,'',i) for i,label in enumerate(
+                ('Try Again','Change Source','Continue Without Verification')
+                + (('Enter Login Again',) if self._pending_source.live_source=='xtream' else ()))]
         if name == 'Discard changes?':
             return [('Keep editing','','keep'),('Quit without saving','','quit')]
         return []
@@ -454,6 +458,7 @@ class SetupApplication:
             trial = self._pending_source
             if action == 0: await self.verify_lineup(trial, retry=True)
             elif action == 1: self._pending_source=None; self.pop()
+            elif action == 3: self._pending_source=None; self.pop(); self.credential_editor(trial,0)
             else:
                 self.session.verification[source_key(trial)] = 'Not Verified'
                 self.pop(); await self.accept_source(trial)
@@ -559,7 +564,10 @@ class SetupApplication:
         if self.screen.name == 'Backup Source':
             trial=failover.backup_config(self.cfg, self._backup)
         if live and selected=='Xtream Codes':
-            trial.live_source='xtream'; self.credential_editor(trial,0); return
+            trial.live_source='xtream'
+            if self._typed and self.screen.name == 'Source':
+                trial=replace(trial,**{key:getattr(self._typed,key) for key in ('xtream_server','xtream_username','xtream_password')})
+            self.credential_editor(trial,0); return
         if not live and selected=='None':
             trial.epg_source='none'; trial.xtream_epg_enabled=False
             self.accept_guide(trial); return
@@ -585,7 +593,7 @@ class SetupApplication:
                 self.close_editor(); self.accept_guide(result, size=size)
         self.edit(Editor(('Source ' if live else 'Guide ')+selected,selected,
                          current, apply,
-                         'Channel playlist (M3U).' if live else 'Programme guide (XMLTV).',url=selected=='URL'))
+                         'Channel playlist (M3U).' if live else 'TV guide (XMLTV).',url=selected=='URL'))
 
     def credential_editor(self, trial, index):
         key,label=(('xtream_server','Server URL'),('xtream_username','Username'),('xtream_password','Password'))[index]
@@ -614,6 +622,7 @@ class SetupApplication:
                 self.session.verification[key]='Unavailable'
             self.close_editor()
             self._pending_source=trial
+            if trial.live_source == 'xtream': self._typed=trial
             if not retry: self.push('Source unavailable')
             self.say(verification_failure_message(exc),True)
             return
@@ -662,7 +671,7 @@ class SetupApplication:
         return ''
 
     async def accept_source(self, trial, *, playlist_size=None):
-        self._pending_source=None
+        self._pending_source=self._typed=None
         catalog_notice = primary_notice = ''
         if isinstance(playlist_size, CatalogCheck):
             playlist_size, catalog_notice, primary_notice = playlist_size
@@ -671,6 +680,7 @@ class SetupApplication:
         advisory = ''
         guide_error = ''
         guide_size = 0
+        guide_gone = ''
         if trial.live_source=='xtream' and automatic:
             # The intended automatic selection is independent of availability.
             # A failed/bypassed check must not silently convert it to None.
@@ -685,6 +695,7 @@ class SetupApplication:
                 message+=' · '+guide_error
         elif trial.live_source!='xtream' and guide_label(self.cfg)=='Xtream Codes':
             trial.epg_source='none'; trial.xtream_epg_enabled=False
+            guide_gone = 'Guide is now None, because it came from the old source.'
         advisory = self.source_advisory(trial, playlist_size, guide_size) or advisory
         if advisory and guide_error: advisory += ' '+guide_error
         if catalog_notice:
@@ -694,6 +705,7 @@ class SetupApplication:
         duplicate = failover.duplicate_notice(self.cfg, trial)
         if duplicate:
             advisory = ' '.join(filter(None, (duplicate, advisory or guide_error)))
+        if guide_gone: message, advisory = message+'. '+guide_gone, advisory and advisory+' '+guide_gone
         self.session.candidate=trial
         self.say(advisory or message, bool(advisory) or bool(guide_error) or source_status(trial,self.session.verification)!='Verified')
 
@@ -780,6 +792,21 @@ class SetupApplication:
             self.url_warning='Configuration saved. Connection URLs unavailable.'
         if not self.urls and not self.url_warning:
             self.url_warning='Connection URLs are unavailable in this environment.'
+        if self.leaves: self.app.create_background_task(self.leave())
+
+    async def leave(self, seconds=20):
+        """Nothing is left to do here, so it goes on by itself. Any other key stays."""
+        what='XCstream starts' if self.initial else 'Setup closes'
+        for left in range(seconds,0,-1):
+            if not self.leaves or self.screen.name!='Setup Complete': return
+            self.say(f'{what} by itself in {left} seconds. Press any other key to stay here.')
+            await asyncio.sleep(1)
+        if self.leaves and self.screen.name=='Setup Complete': self.start(self.activate())
+
+    def stay(self):
+        if self.leaves and self.screen.name=='Setup Complete':
+            self.leaves=False
+            self.say()
 
     def bindings(self):
         keys=KeyBindings()
@@ -787,10 +814,12 @@ class SetupApplication:
         editing=Condition(lambda:self.editor is not None and not self.busy and not self.too_small())
         @keys.add('up',filter=browsing)
         def up(_):
+            self.stay()
             count=len(self.entries())
             if count: self.screen.selected=(self.screen.selected-1)%count
         @keys.add('down',filter=browsing)
         def down(_):
+            self.stay()
             count=len(self.entries())
             if count: self.screen.selected=(self.screen.selected+1)%count
         @keys.add('enter',filter=browsing|editing)
@@ -801,6 +830,9 @@ class SetupApplication:
                 if self.initial and self.screen.guided: self.start(self.forward())
         @keys.add('escape',eager=True)
         def escape(_): self.back()
+        @keys.add('<any>',filter=Condition(lambda:self.leaves and self.screen.name=='Setup Complete'))
+        def stay(_): self.stay()
+        @keys.add('<sigint>')  # sent by a service manager; Ctrl+C is a key here
         @keys.add('c-c')
         def interrupt(_): self.app.exit(exception=KeyboardInterrupt())
         @keys.add('c-d',filter=browsing)

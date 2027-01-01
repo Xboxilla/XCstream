@@ -26,7 +26,7 @@ class EventSettings(unittest.TestCase):
         p.start(); self.addCleanup(p.stop)
 
     def deny(self):
-        M['log']('NO: Movie DENIED — Active: 5/5 (Peer 192.0.2.1)', 'WARN',
+        M['log']('NO: Movie REFUSED — Tuners: 5/5 (Player 192.0.2.1)', 'WARN',
                  recent_key=('movie', 'programme', '192.0.2.1'))
 
     def test_old_config_defaults_persistence_and_runtime_range_validation(self):

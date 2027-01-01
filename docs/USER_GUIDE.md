@@ -12,11 +12,11 @@ XCstream supplies a live MPEG-TS response. The DVR decides when to start and sto
 
 ## Capacity, buffer and backups
 
-An accepted playback or recording request gets one tuner. A second client on the same channel is a separate request. Leave capacity for overlapping recordings, previews and applications accessing the provider elsewhere.
+An accepted playback or recording request gets one tuner. Clients on the same lineup channel share its tuner; with Direct a source can be active only once. Leave capacity for overlapping recordings, previews and applications accessing the provider elsewhere.
 
 The bounded ring holds recently produced media for downstream delivery; it is neither a recording directory nor a rewind service. A slower reader has limited time to catch up. At five active sessions the default ring targets total 2,560 MiB, apart from application, cache and recorder storage. Higher bitrates consume the same capacity faster. Verify actual storage before choosing Prefer RAM, especially [on Linux and in containers](TROUBLESHOOTING.md).
 
-For lineup channels, [configure backups](FAILOVER.md) only if you have suitable alternatives. Limits are local, not shared with other applications. An alternate feed can have different timing, codecs or programme content. Test the completed recording in the intended player.
+For lineup channels, [configure backups](FAILOVER.md) only if you have suitable alternatives. Limits are local, not shared with other applications. An alternate feed can have different timing, codecs or program content. Test the completed recording in the intended player.
 
 ## Read a session from left to right
 
