@@ -165,6 +165,22 @@ class Clock(unittest.TestCase):
         for a, b in ((0, len(bad) // 20), (len(bad) - 25000, None)):
             self.assertEqual(self.part(bad, a, b), bad[a:][:None if b is None else b - a + 1])
 
+    def test_longer_and_little_of_the_start_was_read(self):
+        """Less than two seconds of it, or a start with little in it, says nothing of the rest. Its size does."""
+        bad, _, _ = made([(SHOW, 180)], 30)
+        quiet = made([(SHOW, 6)], 1)[0] + made([(SHOW + 6, 174)], 30)[0]
+        for data in (bad, quiet):
+            catchup_clock.titles.clear()
+            for a, b in ((0, 200_000), (len(data) - 25004 - len(data) % 188, None), (len(data) * 11 // 15, None)):
+                self.assertEqual(self.part(data, a, b), data[a:][:None if b is None else b - a + 1])
+
+    def test_the_other_form_of_the_address(self):
+        bad, good, _ = made([(SHOW, 6), (0, 4)])
+        self.same(self.part(bad, path="/streaming/timeshift.php?username=a&password=b&stream=71&start=2026-01-02:03-04&duration=1"), good)
+        for path in ("/streaming/timeshift.php?stream=71&start=1", "/streaming/timeshift.php?stream=71&start=1&duration=x", "/movie/a/b/9.ts"):
+            self.assertIsNone(catchup_clock.asked(path))
+        self.assertEqual(catchup_clock.asked("/timeshift/a/b/30/2026-01-02:03-04/71.ts?x=1"), ("30/2026-01-02:03-04/71.ts", 30))
+
     def test_the_end_first(self):
         bad, good, (at,) = made([(SHOW, 57), (0, 3)], 10)
         self.same(self.part(bad, 0, 300000), good[:300001])
