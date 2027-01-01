@@ -11,6 +11,7 @@
 - A tuner is released when the player leaves while there is no video, also during tuning and Slate.
 - Remote lineups and guides are downloaded once an hour instead of every two minutes, while the check interval is at its default.
 - Added movies, episodes and catch-up, passed straight from the provider to the player with skipping. Each takes a tuner and has one connection to the provider, never two. See [integrations](docs/INTEGRATIONS.md#xtream-players).
+- A movie, an episode or catch-up that a player takes in large parts counts as playing in between, and keeps its tuner, until 60 seconds after the last part.
 - Added an Xtream login for players, for an Xtream or an M3U source, on both ports.
 - Everyone who watches the same lineup channel shares one tuner and one provider connection. This includes HDHomeRun. Direct is unchanged. A player that comes back at once, or changes the channel, does not open a second connection.
 - Added terminal pages for live (`L`), VOD (`V`) and catch-up (`C`).

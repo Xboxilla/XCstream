@@ -28,7 +28,7 @@ from xcstream.catalog import M3U, Xtream, clean, ending, login_in, media, open_s
 from xcstream.input_sources import has_guide, live_source
 from xcstream.passthrough import kind_of, live_channel, open_piece, pass_through, piece_address, what_is
 from xcstream.sharedlive import SharedLive
-from xcstream.tunercount import PIECES, SWITCH, NoTuner, TunerCount
+from xcstream.tunercount import LINGER, PIECES, SWITCH, NoTuner, TunerCount
 
 LOGIN = "/live/xcstream/xcstream/"          # players make the address of catch-up from this one
 API = "/player_api.php", "/panel_api.php"
@@ -462,6 +462,7 @@ class Players:
         channel = self.first.get(self.streams.get(channel), channel)   # of those with one stream always the same
         address, player = f"{self.engine_at}/engine/{quote(channel, safe='')}?{self.streams.get(channel, '')}", h.client_address[0]
         mark = address.partition("?")[2]
+        self.count.go_on(player)
         if not self.playing_at(mark):
             self.make_room(player, mark, live_number(self.numbers, channel))
         self.shared.watch(h, self.playing_at(mark) or address)
@@ -545,7 +546,7 @@ class Players:
                 sends(k, v)
             h.send_header = send_header
         h.wfile = Meter(h.wfile, playing)
-        with self.count.using(player, kind, item, name, *([stay] if stay else [])) as turn:
+        with self.count.using(player, kind, item, name, stay or LINGER, lambda: playing.sent) as turn:
             threading.Thread(target=self.look_up, args=(kind, item), daemon=True, name="title").start()
             pass_through(h, address, back=back, turn=turn)
 
