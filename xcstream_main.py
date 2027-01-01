@@ -24,6 +24,8 @@ import platform as _platform_mod
 import queue
 import re
 import secrets
+import hmac
+import _thread
 import select
 import shutil
 import signal
@@ -48,8 +50,9 @@ import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable, Iterator, Optional, TypeVar, cast
+import urllib.parse
 import urllib.request
-from urllib.parse import quote, unquote, urljoin, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urljoin, urlsplit
 
 from xcstream.direct import StreamSource, source_from_headers
 from xcstream import failover
@@ -100,6 +103,7 @@ from xcstream.stall_continuity import (
 from xcstream.ts_coverage import TSCoverageWorker
 from xcstream.ts_handoff import TSContinuityStreamAdapter
 from xcstream.publication_timeline import PublicationTimeline
+from xcstream import coaxial, frontdoor, login, providers
 from xcstream.players import Players, private as _private_request
 
 try:
@@ -700,6 +704,7 @@ _CONFIG_ENV_OVERRIDES: set[str] = set()
 _PROXY_HTTPD: Optional[ThreadingHTTPServer] = None
 _WEB_HTTPD: Optional[ThreadingHTTPServer] = None
 _UPDATE_SERVICE = None
+_PROVIDERS: Optional[providers.Providers] = None  # the others, when there are any
 _PLAYERS: Optional[Players] = None  # Xtream, movies, catch-up and shared live
 _INSTANCE_LOCK_HANDLE = None
 _INSTANCE_LOCK_FAILURE = ""
@@ -967,12 +972,19 @@ class Config:
     direct_enabled: bool = False
     failover_method: str = ""
     native_backups: list = field(default_factory=list, repr=False)
+    provider_name: str = ""  # of this one, shown when there are others
+    providers: list = field(default_factory=list)  # the others, see xcstream/providers.py
+    player_password: str = field(default="", repr=False)  # see xcstream/login.py
+    own_ports: bool = False  # of one of the others: open ports besides those of the first
     dispatcharr_url: str = ""
     dispatcharr_token: str = field(default="", repr=False)
     m3u_path: str = ""
     live_source: str = "auto"
     epg_source: str = "auto"
     standard_m3u_enabled: bool = True
+    coaxial: str = ""  # its address. The xtream_ fields then hold what it said last, see xcstream/coaxial.py
+    coaxial_provider: str = ""
+    coaxial_tuners: int = 0  # 0: it has no number, so available_tuners counts
     xtream_server: str = ""
     xtream_username: str = ""
     xtream_password: str = field(default="", repr=False)
@@ -1087,6 +1099,7 @@ class Config:
                     if hasattr(cfg, k):
                         if k in ('native_backups', 'dispatcharr_token', 'dispatcharr_url', 'failover_method') and type(v) is not type(getattr(cfg,k)):
                             raise ValueError('Invalid failover configuration.')
+                        if k == 'providers': providers.check(v)
                         coerced, warning = _coerce_config_value(k, v, getattr(cfg, k))
                         if warning:
                             if k == 'tuner_limit':
@@ -1097,6 +1110,7 @@ class Config:
                         setattr(cfg, k, coerced)
             except Exception as exc:
                 if strict:
+                    if str(exc) == providers.INVALID: raise ValueError(providers.INVALID) from None
                     raise ValueError("XCstream.json cannot be read or contains invalid settings") from None
                 print(f"[WARN] Config {p}: invalid configuration ({type(exc).__name__})", file=sys.stderr)
 
@@ -1104,10 +1118,12 @@ class Config:
             "XC_KMS_DIRECT_ENABLED": ("direct_enabled", lambda v: v.lower() in ("1", "true", "yes", "on")),
             "XC_SERVER_HOST":       ("server_host",       str),
             "XC_M3U_HOST":          ("m3u_host",          str),
+            "XC_PLAYER_PASSWORD":   ("player_password",   str),
             "XC_PROXY_PORT":        ("proxy_port",        int),
             "XC_DASHBOARD_PORT":    ("dashboard_port",    int),
             "XC_AVAILABLE_TUNERS":  ("available_tuners",  int),
             "XC_XTREAM_SERVER": ("xtream_server", str),
+            "XC_COAXIAL": ("coaxial", str),
             "XC_LIVE_SOURCE": ("live_source", str),
             "XC_XTREAM_USERNAME": ("xtream_username", str),
             "XC_XTREAM_PASSWORD": ("xtream_password", str),
@@ -1166,6 +1182,13 @@ class Config:
                     if strict:
                         raise ValueError(f"{env_key} contains an invalid value") from None
                     print(f"[WARN] {env_key}: invalid value ({type(exc).__name__})", file=sys.stderr)
+
+        if "coaxial" in _CONFIG_ENV_OVERRIDES:
+            cfg.live_source = "xtream"
+        elif _CONFIG_ENV_OVERRIDES & {"xtream_server", "xtream_username", "xtream_password"}:
+            cfg.coaxial = ""  # another login is given, so that is the source
+        if environment and cfg.coaxial and os.environ.get("XC_COAXIAL_PASSWORD"):
+            cfg.xtream_password = os.environ["XC_COAXIAL_PASSWORD"]
 
         if environment and (('XC_FFMPEG_PATH' in os.environ) != ('XC_FFPROBE_PATH' in os.environ)):
             raise ValueError('XC_FFMPEG_PATH and XC_FFPROBE_PATH must be supplied together')
@@ -1945,7 +1968,7 @@ def _init_ramdisk_linux(size_mb: int) -> Optional[str]:
         try:
             st     = os.statvfs(str(candidate))
             avail  = (st.f_frsize * st.f_bavail) / 1_048_576
-            if avail < size_mb * 0.75: continue
+            if avail < size_mb * 0.75 * int(os.environ.get(providers.COUNT) or len(CFG.providers) + 1): continue  # for all providers
             ram_dir = candidate / unique_name
             ram_dir.mkdir(mode=0o700)
             _write_ramdisk_owner_marker(ram_dir, "linux-dir")
@@ -3092,6 +3115,14 @@ def _has_address(lineup: dict) -> bool:
     """False when a provider sent only text, such as "Account expired", where the addresses belong."""
     return any(_ADDRESS.match(entry["url"]) or os.path.exists(entry["url"]) for entry in lineup.values())
 
+_COAXIAL_QUIET: Optional[coaxial.Quiet] = None
+_COAXIAL_SAID: list[tuple[str, str]] = []  # at the start, when there was no log yet
+_COAXIAL_GONE = False  # this provider was removed there
+
+def _downloads_wait(kind: str) -> bool:
+    """With Coaxial, while somebody watches. Not when there is no lineup at all."""
+    return _COAXIAL_QUIET is not None and bool(kind != "m3u" or UPSTREAM_LINEUP) and _COAXIAL_QUIET.waits()
+
 def _resolve_provider_input(kind: str, refresh_failure=None, *, diagnostics=None):
     def validate(path):
         try:
@@ -3106,7 +3137,7 @@ def _resolve_provider_input(kind: str, refresh_failure=None, *, diagnostics=None
             raise ValueError("Invalid provider input") from None
     return resolve_input(CFG, kind, APP_DATA_DIR, validate,
                          refresh_failure or (lambda message: log(message, "WARN", hud_silent=True)),
-                         diagnostics=diagnostics, reuse_validated=True)
+                         diagnostics=diagnostics, reuse_validated=True, wait=_downloads_wait(kind))
 
 
 def _resolve_runtime_input(kind, refresh_failure, diagnostics=None):
@@ -3134,7 +3165,7 @@ def _report_catalog_counts(diagnostics, previous):
     allowed = diagnostics.get('connections')
     if allowed and allowed < CFG.available_tuners:
         log(f"The provider allows {allowed} connection{'s' if allowed > 1 else ''}, and there are {CFG.available_tuners} tuners. "
-            f"Set Tuners to {allowed} in Setup, or it can end a stream or block the account.", "WARN")
+            f"Set {'Connections on the page of Coaxial' if coaxial.used(CFG) else 'Tuners'} to {allowed}{'' if coaxial.used(CFG) else ' in Setup'}, or it can end a stream or block the account.", "WARN")
     return counts
 
 
@@ -3156,6 +3187,8 @@ def _load_initial_lineup():
     counts = None
     if failures:
         failure = _record_m3u_refresh_failure(failures[-1], False, diagnostics, bool(lineup))
+        if coaxial.used(CFG):  # its page does not tell whether the password is another one now
+            log("Coaxial: " + (coaxial.REFUSED if diagnostics.get("catalog_error") == "Authentication denied" else coaxial.VPN), "WARN")
     else:
         counts = _report_catalog_counts(diagnostics, None)
     _INITIAL_M3U_SNAPSHOT = (CFG, path, _source_file_signature(path) if path else None, failure, counts)
@@ -10814,7 +10847,8 @@ _hud_page = "LIVE"
 
 def _terminal_tabs(counts: dict, page: str) -> str:
     tabs = [(f"\033[7m{_PAGE_COLOR[name]}" if name == page else _PAGE_COLOR[name] if counts.get(name) else DIM)
-            + f" {key}  {label} {counts.get(name, 0)} " + RST for key, name, label in _PAGES]
+            + f" {key}  {label}{'' if page == 'INFO' else ' ' + str(counts.get(name, 0))} " + RST for key, name, label in _PAGES]
+    tabs.append(("\033[7m" if page == "INFO" else "") + f"{cC} I  Login Info {RST}")
     return "  " + "  ".join(tabs)
 
 def _terminal_page_lines(rows: list[dict], page: str, columns: int, height: int) -> list[str]:
@@ -10856,9 +10890,80 @@ def _terminal_page_lines(rows: list[dict], page: str, columns: int, height: int)
     lines += [""] * (height + 3 - len(lines))
     return lines + [rule]
 
+_login_info: dict[int, tuple[float, list[tuple[str, str]]]] = {}   # of each provider, and when it was read
+_login_info_reader: Optional[threading.Thread] = None
+
+def _read_login_info(number: int) -> None:
+    """What a player needs for one provider, and what the provider says about the account."""
+    rows = []
+    try:
+        first = _media_server_urls(CFG)
+        here = first[-1][1].removesuffix("/dashboard")
+        if number == 1:
+            config, name, word = CFG, frontdoor.first_user(CFG), _player_word(_ACTIVE_CONFIG_PATH, CFG)
+            if has_lineup(config) and config.standard_m3u_enabled:
+                rows = [("Xtream server", here), ("User name", name), ("Password", word or login.ANY)]
+            rows += first
+            provider = CFG.provider_name or "Provider 1"
+        else:
+            folder, provider = (CFG.providers[number - 2][k] for k in ("folder", "name"))
+            config = Config.load(str(providers.settings(_ACTIVE_CONFIG_PATH, folder)), strict=True)
+            rows = _urls_of_other(_ACTIVE_CONFIG_PATH, folder, config)
+            said = dict(rows)
+            name, word = said.get("User name", ""), said.get("Password", "")
+        rows = [("Provider", provider)] + rows
+        _login_info[number] = (time.monotonic(), rows)
+        if config.live_source == "xtream" and name:
+            host = CFG.server_host if CFG.server_host not in ("", "0.0.0.0", "::") else "127.0.0.1"
+            ask = http.client.HTTPConnection(host, CFG.dashboard_port, timeout=15)
+            try:
+                ask.request("GET", "/player_api.php?" + urllib.parse.urlencode({"username": name, "password": word or login.ANY}))
+                rows = rows + login.account(json.loads(ask.getresponse().read(1 << 20)))
+            finally:
+                ask.close()
+    except Exception as exc:   # the page is only for looking; it says what it has
+        rows = rows + [("Account", f"No answer ({type(exc).__name__})")]
+    _login_info[number] = (time.monotonic(), rows)
+
+def _terminal_info_lines(number: int, columns: int) -> list[str]:
+    global _login_info_reader
+    read, rows = _login_info.get(number, (-1e9, []))
+    if time.monotonic() - read > 60 and (_login_info_reader is None or not _login_info_reader.is_alive()):
+        _login_info_reader = threading.Thread(target=_read_login_info, args=(number,), daemon=True, name="login-info")
+        _login_info_reader.start()
+    width, lines = max(10, columns - 4), [""]
+    for label, text in rows or [("", "One moment…")]:
+        text = _display_text(text)
+        if 16 + len(text) <= width:
+            lines.append(f"  {DIM}{label:<16}{RST}{W}{text}{RST}")
+        else:   # a link is never cut off: it gets lines of its own
+            lines.append(f"  {DIM}{label}{RST}")
+            lines += [f"  {W}{text[i:i + width]}{RST}" for i in range(0, len(text), width)]
+    return lines + ["", f"  {DIM}For your player. L goes back.{RST}"]
+
+def _hud_key(pressed: str) -> bool:
+    global _hud_page, _hud_provider
+    names = [name for _, name, _ in _PAGES]
+    if pressed == "I" or pressed == "\x1b" and _hud_page == "INFO":   # not with Tab, so that a password is not shown by accident
+        _hud_page = "LIVE" if _hud_page == "INFO" else "INFO"
+        return True
+    for key, name, _ in _PAGES:
+        if pressed == key:
+            _hud_page = name
+            return True
+    if pressed == "\t":
+        _hud_page = names[(names.index(_hud_page) + 1) % len(names)] if _hud_page in names else "LIVE"
+        return True
+    if _PROVIDERS is None: return False
+    last = _PROVIDERS.all[-1].number
+    step = {"\x1b[C": 1, "\x1bOC": 1, "\x1b[D": -1, "\x1bOD": -1}.get(pressed, 0)   # right and left
+    number = int(pressed) if pressed in tuple("123456789") else (_hud_provider - 1 + step) % last + 1 if step else 0
+    if not 1 <= number <= last: return False
+    _hud_provider = number
+    return True
+
 def _hud_wait(seconds: float) -> bool:
     """As APP.wait(), but a key that opens a page ends it."""
-    global _hud_page
     protection = globals().get("_terminal_protection")
     if not _hud_keys or protection is None:
         return APP.wait(seconds)
@@ -10866,41 +10971,89 @@ def _hud_wait(seconds: float) -> bool:
     while not APP.shutdown_event.is_set():
         left = until - time.monotonic()
         if left <= 0: return False
-        pressed = protection.key(min(left, 0.25)).upper()
-        names = [name for _, name, _ in _PAGES]
-        for key, name, _ in _PAGES:
-            if key in pressed and not pressed.startswith("\x1b"):
-                _hud_page = name
-                return False
-        if pressed == "\t":
-            _hud_page = names[(names.index(_hud_page) + 1) % len(names)]
-            return False
+        changed = False
+        for pressed in re.findall(r"\x1b[\[O][A-Z]|\x1b|.|\t", protection.key(min(left, 0.25)).upper()):   # several, when they come quickly
+            changed = _hud_key(pressed) or changed
+        if changed: return False
     return True
 
 _hud_keys = False
+_hud_provider = 1
 
-def terminal_hud_loop() -> None:
+class _Screen:
+    """Takes one picture of the terminal for another XCstream, which shows it."""
+    def __init__(self, columns: int, page: str):
+        self.columns, self.page, self.parts = max(10, min(columns, 500)), page if page in _PAGE_COLOR else "LIVE", []
+        self.write = self.parts.append
+
+def _lines_in_use() -> str:
+    if _COAXIAL_GONE: return coaxial.GONE
+    with _state.lock:
+        return f"{sum(1 for t in _state.tuners.values() if t.status not in ('IDLE', 'DEAD'))}/{CFG.available_tuners}"
+
+def _provider_tabs(columns: int) -> str:
+    tabs = [(1, CFG.provider_name or "Provider 1", _lines_in_use(), True)]
+    tabs += [(p.number, p.name, p.lines or p.state, p.state == "Running") for p in _PROVIDERS.all]
+    tabs = [(number, _display_text(name), lines, well) for number, name, lines, well in tabs]
+    # In a narrow terminal names get shorter, and those of the others go first.
+    room = columns - 2 - sum(len(lines) + 7 for _, _, lines, _ in tabs)
+    if room < 0:
+        tabs = [(number, name, "Gone" if lines == coaxial.GONE else lines, well) for number, name, lines, well in tabs]
+        # Without any names, and with a short one for the one on the screen. Those far from it are left out.
+        while len(tabs) > 1 and sum(len(f"{number}{lines}") + 4 for number, _, lines, _ in tabs) + 7 > columns:
+            tabs.remove(max(tabs, key=lambda tab: abs(tab[0] - _hud_provider)))
+        room = columns - 2 - sum(len(lines) + 7 for _, _, lines, _ in tabs)
+    widths = {number: _terminal_width(name) for number, name, _, _ in tabs}
+    if sum(widths.values()) > room:
+        own = min(widths[_hud_provider], max(4, room))
+        others = max(0, room - own) // max(1, len(tabs) - 1)
+        widths = {number: own if number == _hud_provider else min(w, others) if others > 2 else 0 for number, w in widths.items()}
+    return " " + " ".join(
+        ("\033[7m" if number == _hud_provider else "") + (W if well else cY) + f" {number} "
+        + (_terminal_fit(name, widths[number]) + "  " if widths[number] else "") + ("" if not widths[number] and not well else lines) + " " + RST
+        for number, name, lines, well in tabs)
+
+def terminal_hud_loop(screen: Optional[_Screen] = None) -> None:
+    """Draws the terminal until the end, or one picture of it for `screen`."""
     global _hud_keys
-    if not sys.stdout.isatty():
-        log("Non-TTY environment detected — disabling terminal HUD", "NOTE")
+    out = sys.stdout if screen is None else screen
+    if screen is None and not sys.stdout.isatty():
+        if not os.environ.get(providers.CHILD): log("Non-TTY environment detected — disabling terminal HUD", "NOTE")
         return
 
     def print_safe(line: str, max_w: int) -> None:
-        out = _terminal_fit(line, min(max_w, _terminal_width(line)))
-        sys.stdout.write(f"\r\033[2K{out}{RST}\n")
+        text = _terminal_fit(line, min(max_w, _terminal_width(line)))
+        out.write(f"\r\033[2K{text}{RST}\n")
 
-    if _PLAYERS is not None and globals().get("_terminal_protection") is not None:
+    if screen is None and (_PLAYERS is not None or CFG.providers) and globals().get("_terminal_protection") is not None:
         _hud_keys = _terminal_protection.read_keys()
-    sys.stdout.write("\033[?25l\033[?7l\033[r\033[2J\033[H")
+    if screen is None: out.write("\033[?25l\033[?7l\033[r\033[2J\033[H")
     _last_hud_exc = ""
 
     while not APP.shutdown_event.is_set():
         try:
-            phys_cols, _ = shutil.get_terminal_size()
+            phys_cols = shutil.get_terminal_size()[0] if screen is None else screen.columns
             actual_cols  = max(10, phys_cols)
             layout_cols  = actual_cols
 
-            sys.stdout.write("\033[H")
+            if screen is None:
+                out.write("\033[H")
+                if _PROVIDERS is not None:
+                    print_safe(_provider_tabs(actual_cols), actual_cols)
+                if _hud_page == "INFO":
+                    print_safe(_terminal_title_row(actual_cols, _format_uptime() if DAEMON_START_TIME else ""), actual_cols)
+                    for line in ["", _terminal_tabs({}, "INFO"), *_terminal_info_lines(_hud_provider, actual_cols)]:
+                        print_safe(line, actual_cols)
+                    out.write("\033[J")
+                    out.flush()
+                    if _hud_wait(CFG.hud_refresh_secs): break
+                    continue
+                if _PROVIDERS is not None:
+                    if _hud_provider > 1:
+                        out.write(_PROVIDERS.screen(_hud_provider, actual_cols, _hud_page) + "\033[J")
+                        out.flush()
+                        if _hud_wait(CFG.hud_refresh_secs): break
+                        continue
 
             print_safe(_terminal_title_row(actual_cols, _format_uptime() if DAEMON_START_TIME else ""), actual_cols)
 
@@ -10951,6 +11104,9 @@ def terminal_hud_loop() -> None:
             sysbar_parts.append(
                 f"{DIM}{buf_lbl}:{RST}  {buf_col}{buffer_display}{RST}"
             )
+            page = "LIVE" if _PLAYERS is None else _hud_page if screen is None else screen.page
+            if page != "LIVE":   # the others are about the live engine, which has no part in these
+                sysbar_parts = [f"{DIM}Lines in use:{RST} {W}{active_n}/{CFG.available_tuners}{RST}"]
             print_safe(_terminal_metric_row(sysbar_parts, actual_cols), actual_cols)
 
             with _state.lock:
@@ -10994,7 +11150,6 @@ def terminal_hud_loop() -> None:
                     "prog_e": programme.get("stop", 0.0),
                 })
 
-            page = _hud_page if _PLAYERS is not None else "LIVE"
             if _PLAYERS is not None:
                 counts = {}
                 for raw in _raw_hud:
@@ -11026,8 +11181,9 @@ def terminal_hud_loop() -> None:
             else:
                 print_safe(f"  {DIM}Awaiting events…{RST}", actual_cols)
 
-            sys.stdout.write("\033[J")
-            sys.stdout.flush()
+            if screen is not None: return
+            out.write("\033[J")
+            out.flush()
             if _hud_wait(CFG.hud_refresh_secs):
                 break
         except Exception as exc:
@@ -11036,6 +11192,7 @@ def terminal_hud_loop() -> None:
                 _last_hud_exc = err_str
                 try: log(f"HUD render error — {err_str}", "WARN", hud_silent=True)
                 except Exception: pass
+            if screen is not None: raise
             if _hud_wait(CFG.hud_refresh_secs):
                 break
 
@@ -11526,7 +11683,7 @@ async function poll(){{
   const timeout=new AbortController();
   const timer=setTimeout(()=>timeout.abort(),5000);
   try{{
-    const response=await fetch('/api/status.json',{{cache:'no-store',signal:timeout.signal}});
+    const response=await fetch('api/status.json',{{cache:'no-store',signal:timeout.signal}});
     if(!response.ok)throw new Error('status unavailable');
     applyData(await response.json());
     document.getElementById('fetch-state').hidden=true;
@@ -11617,6 +11774,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path in ("/", "/dashboard"):
                 self._send_bytes(200, _render_dashboard().encode("utf-8"),
                                  "text/html; charset=utf-8")
+            elif (path == "/api/screen" and os.environ.get(providers.KEY)
+                  and hmac.compare_digest(parse_qs(parsed_request.query).get("key", [""])[0].encode(), os.environ[providers.KEY].encode())):
+                if "lines" in parse_qs(parsed_request.query):
+                    self._send_bytes(200, _lines_in_use().encode(), "text/plain; charset=utf-8")
+                else:
+                    asked = parse_qs(parsed_request.query)
+                    columns = asked.get("columns", ["120"])[0]
+                    screen = _Screen(int(columns) if columns.isdecimal() else 120, asked.get("page", ["LIVE"])[0])
+                    terminal_hud_loop(screen)
+                    self._send_bytes(200, "".join(screen.parts).encode("utf-8", "replace"), "text/plain; charset=utf-8")
             elif path == "/api/status.json":
                 self._send_json(200, _build_status_dict())
             elif path == "/epg.xml":
@@ -11713,6 +11880,10 @@ def ironclad_exit(signum=None, _frame=None) -> None:
             return
         _EXITING = True
     APP.request_shutdown()
+    others = None
+    if _PROVIDERS is not None:   # at the same time as this one's own streams
+        others = threading.Thread(target=_PROVIDERS.stop, name="providers-stop")
+        others.start()
 
     # Stop synthetic work immediately, but retain assets until their public
     # Slate processes retire. Windows cannot unlink a still-open media file.
@@ -11808,6 +11979,8 @@ def ironclad_exit(signum=None, _frame=None) -> None:
             file=sys.stderr,
         )
 
+    if others is not None:
+        others.join(45)
     # Give the asynchronous disk logger a bounded chance to commit its tail.
     LOG_STOP_EVENT.set()
     log_deadline = time.monotonic() + 1.5
@@ -12007,52 +12180,150 @@ def _validate_setup_config(candidate: Config) -> None:
     _validate_service_config(checked, check_input_files=False)
 
 
+def _urls_of_first(config: Config, path: Path) -> list[tuple[str, str]]:
+    """The usual ones, and how to sign in to each provider when there are several."""
+    urls = _media_server_urls(config)
+    if not (has_lineup(config) and config.standard_m3u_enabled): return urls
+    people = [(config.provider_name or "Provider 1", frontdoor.first_user(config), _player_word(path, config))]
+    people += [(p["name"], name, _player_word(providers.settings(path, p["folder"]))) for p, name in zip(config.providers, frontdoor.user_names(config.providers))]
+    return urls + frontdoor.logins(urls[-1][1].removesuffix("/dashboard"), people)
+
+def _player_word(path: Path, config: Optional[Config] = None) -> str:
+    """The password of a provider for players, "" when any works. A settings file without one gets it here."""
+    if config is not None and login.word_in(config): return config.player_password
+    word = login.keep(path, path.parent) if path.is_file() else ""
+    return "" if word == login.ANY else word
+
+def _urls_of_other(main_path: Path, folder: str, config: Config) -> list[tuple[str, str]]:
+    main = Config.load(str(main_path), strict=True)
+    name = next((n for p, n in zip(main.providers, frontdoor.user_names(main.providers)) if p["folder"] == folder), folder)
+    urls = frontdoor.links(_media_server_urls(main)[-1][1].removesuffix("/dashboard"), name, _player_word(providers.settings(main_path, folder), config),
+                           lists=has_lineup(config) and config.standard_m3u_enabled, guide=has_guide(config))
+    return urls + (_media_server_urls(config) if config.own_ports else [])
+
+def _setup_validator(main_path: Path, folder: str = ""):
+    """The usual checks, and that no two providers have the same port. `folder`: of the one in Setup, not the first."""
+    def validate(candidate: Config) -> None:
+        _validate_setup_config(candidate)
+        if folder and not candidate.own_ports:
+            if candidate.hdhomerun_enabled or candidate.direct_enabled: raise ValueError(frontdoor.NEEDS_PORTS)
+            return
+        try:
+            main = Config.load(str(main_path), strict=True, environment=False) if folder else candidate
+        except ValueError:
+            return
+        used = providers.used_ports(main_path, [p for p in main.providers if p["folder"] != folder and frontdoor.own_in(providers.settings(main_path, p["folder"]))],
+                                    providers.ports_of_first(main) if folder else ())
+        for port in (candidate.proxy_port, candidate.dashboard_port):
+            if port in used:
+                raise ValueError(f"Port {port} is used by another provider. Choose another one in Network.")
+    return validate
+
+def _setup_other_provider(main_path: Path, name: str, folder: str, kwargs: dict) -> None:
+    """The same Setup for one of the other providers. It starts from what is not about the provider."""
+    main = Config.load(str(main_path), strict=True, environment=False)
+    path = providers.settings(main_path, folder)
+    providers.make_home(main_path, folder)
+    exists = _config_file_is_valid(path)
+    if exists:
+        try:
+            current = Config.load(str(path), strict=True, environment=False)
+        except ValueError:   # a value that cannot be. Setup starts anew, and keeps the file as .bak when it saves
+            exists = False
+    if not exists:
+        current = providers.new_settings(main, main_path, folder)
+    current.own_ports = frontdoor.own_in(path)
+    terminal_setup(current, path, _setup_validator(main_path, folder), provider=name,
+                   **{**kwargs, "first_run": not exists, "endpoint_urls": lambda c: _urls_of_other(main_path, folder, c)})
+
+def _use_coaxial(current: Config, path: Path) -> Config:
+    """Coaxial can have another port, login, name or number of lines since the last start, so it is asked before
+    these are used. The settings file gets what it said, and keeps the tuners and user agent that were chosen here."""
+    global _COAXIAL_SAID, _COAXIAL_GONE
+    if not coaxial.used(current): return current
+    child = os.environ.get(providers.CHILD)
+    found = providers.all_settings(os.environ.get(providers.FIRST, path) if child else path)
+    answer, own, changes, _COAXIAL_SAID = coaxial.at_start(current, providers.coaxial_names(found, path.parent.name if child else ""),
+                                                              os.environ.get("XC_COAXIAL_PASSWORD", ""))
+    _COAXIAL_GONE = answer is not None and own is None
+    if answer and not child:
+        names, new = providers.follow_coaxial(current, path, answer, own)
+        changes.update(names)
+        if new: _COAXIAL_SAID.append(("NOTE", f"Coaxial also has {', '.join(new)}. To add what is missing here, open Setup, Source, Coaxial."))
+    if changes and path.exists():
+        try:
+            saved = Config.load(str(path), strict=True, environment=False)
+            if coaxial.used(saved) and coaxial.address(saved.coaxial) == coaxial.address(current.coaxial):  # else it is from XC_COAXIAL only
+                replace(saved, **changes).write_to(path, preserve_unknown=True)
+        except (OSError, ValueError):
+            _COAXIAL_SAID.append(("WARN", "What Coaxial said could not be saved. It is used all the same."))
+    current = replace(current, **changes)
+    return replace(current, available_tuners=coaxial.tuners(current), upstream_user_agent="")
+
 def _load_launch_config(args, *, interactive: Optional[bool] = None, input_fn=None) -> tuple[Config, bool]:
     """One JSON/ENV/CLI launch boundary; setup never owns runtime resources."""
     path = _select_config_path(args.config)
     headless = args.headless or os.environ.get("XC_HEADLESS", "").lower() in ("1", "true", "yes", "on")
     is_terminal = sys.stdin.isatty() and sys.stdout.isatty() if interactive is None else interactive
-    if args.setup and (headless or not is_terminal):
-        raise ValueError("--setup requires an interactive terminal and cannot be used with --headless")
+    again = getattr(args, "initial_setup", False)
+    if (args.setup or again) and (headless or not is_terminal):
+        raise ValueError(f"--{'setup' if args.setup else 'initial-setup'} requires an interactive terminal and cannot be used with --headless")
     exists = _config_file_is_valid(path)
     bootstrap = headless and not args.config and not path.exists() and any(
         name in os.environ for name in ("XC_M3U_PATH", "XC_XTREAM_SERVER", "XC_DIRECT_ENABLED", "XC_KMS_DIRECT_ENABLED"))
+    bootstrap = bootstrap or not args.setup and not again and not path.exists() and "XC_COAXIAL" in os.environ  # Setup has nothing to ask then
     if not exists and not args.setup and (headless or not is_terminal) and not bootstrap:
         raise ValueError("Missing or invalid XCstream.json; use --setup in a terminal or supply --config")
     current = None
-    invalid = not exists
-    if exists and not args.setup:
+    invalid = not exists and not bootstrap
+    if exists and not args.setup and not again:
         try:
-            current = Config.load(str(path), strict=True)
+            current = _use_coaxial(Config.load(str(path), strict=True), path)
             _validate_service_config(current)
         except ValueError:
             if headless or not is_terminal:
                 raise
             invalid = True
-    if args.setup or (invalid and is_terminal and not headless):
+    if args.setup or again or (invalid and is_terminal and not headless):
         try:
+            if not exists and providers.listed(path): raise ValueError("XCstream.json cannot be read")
             current = Config.load(str(path), strict=True, environment=False) if exists else Config()
-        except ValueError:
+        except ValueError as exc:
+            if providers.listed(path): raise ValueError(f"{str(exc).rstrip('.')}. It has several providers, so correct it by hand: {path}") from None   # saving would lose them
             current = Config()
         kwargs = {"palette": {"title": B + cC, "banner": DIM, "heading": cC, "success": cG,
-                              "notice": DIM, "value": W, "warning": cY, "reset": RST}, "restart_notice": args.setup,
+                              "notice": DIM, "value": W, "warning": cY, "reset": RST}, "restart_notice": args.setup or again and exists,
                   "first_run": not args.setup, "qualify_tools": _qualify_setup_media_tools,
                   "qualify_tool": _qualify_setup_tool,
                   "qualify_pair": lambda f, p: discover_compatible_pair(_SCRIPT_DIR, (f, p), _fixed_slate_overlays()),
                   "media_origin": lambda c: bool(_PROCESS_MEDIA_TOOLS or 'XC_FFMPEG_PATH' in os.environ or 'XC_FFPROBE_PATH' in os.environ or c.ffmpeg_path or c.ffprobe_path),
                   "endpoint_host": get_public_host,
-                  "endpoint_urls": lambda c: _media_server_urls(Config.load(str(path), strict=True)),
+                  "endpoint_urls": lambda c: _urls_of_first(Config.load(str(path), strict=True), path),
                   "version": VERSION, "verify_source": _verify_setup_source,
                   "verify_guide": _verify_setup_guide}
         if input_fn is not None: kwargs["input_fn"] = input_fn
-        candidate = terminal_setup(current, path, _validate_setup_config, **kwargs)
+        if again and exists:   # as from the menu of Setup
+            terminal_setup(Config(), path, _setup_validator(path), **kwargs, fresh=current)
+            return Config.load(str(path), strict=True, environment=False), True
+        while True:
+            others = {} if args.setup and not os.environ.get(providers.CHILD) else None
+            candidate = terminal_setup(current, path, _setup_validator(path), others=others, **kwargs)
+            if not others: break
+            if others.get("again"):   # nothing is written until it is saved, so leaving it changes nothing
+                done = {}
+                terminal_setup(Config(), path, _setup_validator(path), **{**kwargs, "first_run": True}, fresh=current, outcome=done)
+                current = Config.load(str(path), strict=True, environment=False)
+                if done.get("saved"): return current, True
+                continue
+            _setup_other_provider(path, others["name"], others["folder"], kwargs)
+            current = Config.load(str(path), strict=True, environment=False)
         if candidate is None: return current, True
         if args.setup:
             return candidate, True
-        current = Config.load(str(path), strict=True)
+        current = _use_coaxial(Config.load(str(path), strict=True), path)
         _validate_service_config(current)
         return current, False
-    candidate = current if current is not None and not invalid else Config.load(str(path), strict=True)
+    candidate = current if current is not None and not invalid else _use_coaxial(Config.load(str(path), strict=True), path)
     _validate_service_config(candidate)
     return candidate, False
 
@@ -12085,6 +12356,7 @@ if __name__ == "__main__":
     parser.add_argument("--ffmpeg-path", metavar="FILE", help="FFmpeg executable override (requires --ffprobe-path)")
     parser.add_argument("--ffprobe-path", metavar="FILE", help="ffprobe executable override (requires --ffmpeg-path)")
     parser.add_argument("--setup", action="store_true", help="Edit XCstream.json in terminal setup and exit")
+    parser.add_argument("--initial-setup", action="store_true", help="Do Initial Setup again and exit. The present settings stay until it is saved")
     parser.add_argument("--update-self-check", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--headless",
@@ -12148,6 +12420,11 @@ if __name__ == "__main__":
     signal.signal(signal.SIGINT, _setup_previous_sigint)
     if _setup_only:
         raise SystemExit(0)
+    if _COAXIAL_GONE:  # nothing is asked for at its port, which can be another provider's by now
+        CFG = replace(CFG, live_source="none", xtream_epg_enabled=False, epg_source="none" if CFG.epg_source == "xtream" else CFG.epg_source)
+
+    if not CFG.player_password:
+        CFG = replace(CFG, player_password=login.keep(_ACTIVE_CONFIG_PATH, APP_DATA_DIR))
 
     if not _acquire_instance_lock():
         print("[FAIL] Another XCstream instance owns this user/session, or the instance lock is unavailable.", file=sys.stderr)
@@ -12170,7 +12447,7 @@ if __name__ == "__main__":
     # Reuse the existing shutdown fence without adding signal/recovery behavior.
     from xcstream.update_catalog import native_target
     from xcstream.update_service import UpdateService
-    _UPDATE_SERVICE = UpdateService(VERSION, native_target(_platform_mod.system(), _platform_mod.machine()),
+    _UPDATE_SERVICE = UpdateService(VERSION, None if os.environ.get(providers.CHILD) else native_target(_platform_mod.system(), _platform_mod.machine()),
                                     application_data_dir() / 'updates' / 'metadata',
                                     stop=APP.shutdown_event)
 
@@ -12227,6 +12504,16 @@ if __name__ == "__main__":
         signal.signal(_sig, _deferred_signal_handler)
     if hasattr(signal, "SIGHUP"):
         signal.signal(signal.SIGHUP, _deferred_signal_handler)
+    if os.environ.get(providers.CHILD):
+        def _end_now() -> None:   # also in the middle of a slow start
+            if Platform.IS_WIN:
+                APP.request_shutdown()
+                _thread.interrupt_main(signal.SIGTERM)
+            else:
+                while True:   # to the main thread itself, which waits for hours
+                    signal.pthread_kill(threading.main_thread().ident, signal.SIGTERM)
+                    time.sleep(1)
+        providers.end_with_parent(_end_now)
 
     _VALIDATOR_PROBE_SEMAPHORE = threading.BoundedSemaphore(
         max(1, min(CFG.available_tuners, CFG.validator_max_concurrent_probes))
@@ -12354,8 +12641,15 @@ if __name__ == "__main__":
         _state.dispatcharr = DispatchRegistry(DispatchAPI(CFG.dispatcharr_url, CFG.dispatcharr_token))
     for _level, _msg in _pre_startup_log: _state.append_log(_msg, _level, queue_it=False)
     _pre_startup_log.clear()
+    for _level, _msg in _COAXIAL_SAID: log(_msg, _level, hud_silent=_level == "NOTE")
+    if coaxial.used(CFG):
+        _COAXIAL_QUIET = coaxial.Quiet(
+            lambda: any(t.status not in ("IDLE", "DEAD") for t in _state.tuners.values()), APP.shutdown_event)
     if APP.start_worker("buffer-cleanup", retired_buffer_reaper_loop) is None:
         raise RuntimeError("shutdown began before buffer cleanup could start")
+    if CFG.providers and not os.environ.get(providers.CHILD):   # they do not wait for the first one's lineup
+        _PROVIDERS = providers.Providers(_ACTIVE_CONFIG_PATH, CFG.providers, providers.command(), tools=_PROCESS_MEDIA_TOOLS or (),
+                                         ports=(CFG.proxy_port, CFG.dashboard_port), log=lambda message, level: log(message, level))
 
     DAEMON_START_TIME = datetime.now()
     if has_lineup(CFG):
@@ -12366,7 +12660,8 @@ if __name__ == "__main__":
                 CFG, APP_DATA_DIR, f"http://{f'[{_engine_host}]' if ':' in _engine_host else _engine_host}:{CFG.proxy_port}",
                 take=_take_pass_through, give=_give_pass_through, rename=_rename_pass_through,
                 free=_tuner_is_free, guide=lambda: _PUBLISHED_XMLTV, rewrite=generate_and_write_xcstream_m3u,
-                log=lambda message: log(message, "WARN", hud_silent=True))
+                log=lambda message: log(message, "WARN", hud_silent=True),
+                wait=_COAXIAL_QUIET.waits if _COAXIAL_QUIET else lambda: False)
             UPSTREAM_LINEUP = _PLAYERS.refresh(_INITIAL_M3U_SNAPSHOT[1] if _INITIAL_M3U_SNAPSHOT else None, UPSTREAM_LINEUP)
             _PLAYERS.use()
         generate_and_write_xcstream_m3u()
@@ -12402,10 +12697,14 @@ if __name__ == "__main__":
             )
 
     _PROXY_HTTPD = _PROXY_HTTPD or _QuietServer((CFG.server_host, CFG.proxy_port), XCstreamProxyHandler)
+    _front_door = frontdoor.FrontDoor(CFG.providers, _PROVIDERS.all, (CFG.proxy_port, CFG.dashboard_port), get_public_host) if _PROVIDERS else None
+    if _front_door: _front_door.open(_PROXY_HTTPD)
+    elif os.environ.get(providers.CHILD): _PROXY_HTTPD.socket.listen(frontdoor.WAITING)   # all players come from there
     if APP.start_worker("proxy-http", _PROXY_HTTPD.serve_forever) is None:
         raise RuntimeError("shutdown began before the proxy listener could start")
 
     _WEB_HTTPD = _WEB_HTTPD or _QuietServer((CFG.server_host, CFG.dashboard_port), DashboardHandler)
+    if _front_door: _front_door.open(_WEB_HTTPD)
     if APP.start_worker("dashboard-http", _WEB_HTTPD.serve_forever) is None:
         raise RuntimeError("shutdown began before the dashboard listener could start")
 

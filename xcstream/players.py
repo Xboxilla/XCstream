@@ -13,7 +13,7 @@ in passthrough.py. Lists come from catalog.py.
 The channels keep the IDs XCstream gives them. Players that sign in ask by the number in the provider's
 address, so refresh() notes which channel each number is.
 
-Any user name and password sign in, as anyone who reaches the port can also read the playlist."""
+Players sign in with the password of login.py."""
 from collections import deque
 from contextlib import contextmanager
 import hashlib
@@ -24,16 +24,18 @@ import time
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from weakref import WeakValueDictionary
 
+from xcstream import coaxial, frontdoor
+from xcstream import login
 from xcstream.catalog import M3U, Xtream, clean, ending, login_in, media, open_source, spelled
 from xcstream.input_sources import has_guide, live_source
 from xcstream.passthrough import kind_of, live_channel, open_piece, pass_through, piece_address, what_is
 from xcstream.sharedlive import SharedLive
 from xcstream.tunercount import PIECES, SWITCH, NoTuner, TunerCount
 
-LOGIN = "/live/xcstream/xcstream/"          # players make the address of catch-up from this one
 API = "/player_api.php", "/panel_api.php"
 RENAMED = 6 * 3600   # seconds before the provider is asked again for the names of its groups
 SAME = 1.5      # seconds a player may take to close live when it opens catch-up of the channel, and the other way around
+LINGER = 6, 0.6   # Coaxial keeps a channel that played for less than 5 seconds open at the provider, for 0.4 after the last reader left
 CLOSING = 8     # seconds to wait at most until the engine has closed a channel that was left
 OF_CATCHUP = {"catchup", "catchup-type", "catchup-days", "catchup-source", "timeshift", "tvg-rec"}
 
@@ -41,7 +43,7 @@ OF_CATCHUP = {"catchup", "catchup-type", "catchup-days", "catchup-source", "time
 def private(path):
     """Whether an address can have a login in it, so that the log leaves it out."""
     path = path.split("?", 1)[0]
-    return path in (*API, "/get.php", "/xmltv.php") or path.startswith(("/piece/", "/live/", "/movie/", "/series/", "/timeshift/", "/streaming/")) or kind_of(path) is not None
+    return path in (*API, "/get.php", "/xmltv.php") or path.startswith(("/p/", "/piece/", "/live/", "/movie/", "/series/", "/timeshift/", "/streaming/")) or kind_of(path) is not None
 
 
 def live_number(numbers, channel):
@@ -172,13 +174,15 @@ class Players:
     """One for the program. `take`, `give` and `rename` are those of TunerCount, `free()` says whether a
     tuner is, `guide()` returns the published XMLTV, `rewrite()` writes the playlist again, and `engine` is the address of the stream port."""
 
-    def __init__(self, cfg, folder, engine, *, take, give, rename, free, guide, rewrite=lambda: None, log=lambda message: None):
+    def __init__(self, cfg, folder, engine, *, take, give, rename, free, guide, rewrite=lambda: None, log=lambda message: None, wait=lambda: False):
         self.cfg, self.folder, self.engine_at, self.free, self.guide, self.rewrite, self.log = cfg, Path(folder), engine.rstrip('/'), free, guide, rewrite, log
+        self.wait = wait   # whether lists must not be asked for now, see coaxial.Quiet
         self.count, self.shared = TunerCount(take, give, rename), SharedLive()
         self.source, self.numbers, self.places = None, {}, {}   # number -> channel, address -> number
         self.ready, self.films, self.urls = ({}, {}, {}), {}, {}   # channel -> the address of what is a movie, or -> its own
         self.renamed = threading.Event()
         self.engines, self.engines_lock = [], threading.Lock()   # addresses of /engine/ that the engine has now
+        self.short = {}   # with Coaxial: what was on a channel that was closed early -> when that was
         self.first = {}   # what is on a channel -> the first channel with it
         self.streams, self.learning = {}, None   # channel -> what is on it, whatever its ID is now
         self.playing = WeakValueDictionary()   # each is kept by the tuner that has it
@@ -279,6 +283,8 @@ class Players:
                 done.set()
                 self.renamed.wait(wait)
                 self.renamed.clear()
+                while self.wait():
+                    time.sleep(5)
         if self.learning:   # it is there already: now, for the new lineup
             self.renamed.set()
             return
@@ -303,7 +309,7 @@ class Players:
                 return None
             source.path = str(path)
             source.load()
-        if has_guide(cfg):
+        if has_guide(cfg) or coaxial.used(cfg):   # Coaxial: a whole guide is not fetched for the name of one show while that plays
             source.own_guide = str(self.folder / "XCstream.xml")
         return source
 
@@ -345,19 +351,19 @@ class Players:
             if not e:
                 return attributes, watch
             if e["kind"] != "live":
-                return attributes, f"/{e['kind']}/xcstream/xcstream/{n}.{ending(url)}"
+                return attributes, f"/{e['kind']}{self.login}{n}.{ending(url)}"
             days = source.days(e)
         else:
             m = media(self.below(url))
             if m and m[1] in ("movie", "series"):
-                return attributes, f"/{m[1]}/xcstream/xcstream/{m[4]}{m[5] or ''}"
+                return attributes, f"/{m[1]}{self.login}{m[4]}{m[5] or ''}"
             n = self.number(channel, url)
             days = M3U.days({**{k.lower(): v for k, v in entry.get("raw_attrs", {}).items()}, "url": self.below(url)}) if n else 0
         if not n or self.urls.get(self.numbers.get(str(n))) != url:   # that number is another channel's, of another server, or nobody's
             return attributes, watch
         if days:
             attributes.update({"catchup": "xc", "catchup-days": str(days)})
-        return attributes, f"{LOGIN}{n}.ts"   # the provider's own number, so that players know the channel again
+        return attributes, f"/live{self.login}{n}.ts"   # the provider's own number, so that players know the channel again. They make the address of catch-up from this one
 
     # ---------------------------------------------------------------- requests
     def handle(self, h, form="", always=False):
@@ -370,6 +376,8 @@ class Players:
         self.prepare(h)
         q = {k: v[0] for k, v in parse_qs(f"{u.query}&{form}", keep_blank_values=True).items()}
         try:
+            if not always and not path.startswith("/piece/") and not login.right(self.cfg, path, q):
+                return self.refuse(h, path)
             if path == "/get.php":
                 self.send(h, 200, self.playlist(h), "audio/x-mpegurl; charset=utf-8")
             elif path == "/xmltv.php":
@@ -401,10 +409,19 @@ class Players:
                 self.send(h, code if type(code) is int and 400 <= code < 600 else 502)
         return True
 
+    def refuse(self, h, path):
+        """A wrong password, in the form that Xtream players know."""
+        self.send(h, 200 if path in API else 403, b'{"user_info":{"auth":0}}' if path in API else b"")
+        return True
+
+    @property
+    def login(self):
+        """What is in the addresses of the playlist."""
+        return f"/{frontdoor.first_user(self.cfg)}/{quote(login.word_in(self.cfg) or login.USER, safe='')}/"
+
     def prepare(self, h):
         h.begun, h.close_connection = False, True
-        if h.client_address[0] in ("127.0.0.1", "::1") and h.headers.get("X-Forwarded-For"):   # a proxy on this computer
-            h.client_address = h.headers["X-Forwarded-For"].split(",")[-1].strip(), h.client_address[1]
+        frontdoor.real_player(h)
         h.protocol_version = "HTTP/1.1"   # parts of files need it. Each answer closes the connection
         sends = h.send_response
 
@@ -434,7 +451,7 @@ class Players:
         return f"[{host}]" if ":" in host else host, u.port or (80 if u.hostname else h.server.server_address[1])
 
     def playlist(self, h):
-        return (self.folder / "XCstream.m3u").read_bytes()
+        return frontdoor.playlist_for(h, (self.folder / "XCstream.m3u").read_bytes(), login.word_in(self.cfg))
 
     def xmltv(self, h):
         guide = self.guide()
@@ -450,6 +467,7 @@ class Players:
     # ---------------------------------------------------------------- live
     def watch(self, h, channel):
         """The engine's stream of a channel, shared by everyone who watches it."""
+        frontdoor.real_player(h)
         if h.command == "HEAD":   # no tuner for that, and no length: it has none
             h.send_response(200)
             for k, v in (("Content-Type", "video/mp2t"), ("Connection", "close")):
@@ -509,11 +527,16 @@ class Players:
         """While the engine has a channel, until its connection to the provider is closed."""
         with self.engines_lock:
             self.engines.append(address)
+        opened = time.monotonic()
         try:
             yield
         finally:
+            closed = time.monotonic()
             with self.engines_lock:
                 self.engines.remove(address)
+                self.short = {mark: at for mark, at in self.short.items() if closed - at < LINGER[1]}
+                if coaxial.used(self.cfg) and closed - opened < LINGER[0]:
+                    self.short[address.partition("?")[2]] = closed
 
     def engine_channel(self, h, path):
         """The channel of a request of watch(), or None when it is not from this computer."""
@@ -527,12 +550,17 @@ class Players:
     # ---------------------------------------------------------------- movies, episodes and catch-up
     def play(self, h, kind, item, address, stay=None):
         host, port = self.at(h)
-        back = lambda there: piece_address(f"http://{host}:{port}", kind, item, self.source.hide(there))
+        here = frontdoor.pieces_at(h, f"http://{host}:{port}")
+        back = lambda there: piece_address(here, kind, item, self.source.hide(there))
         player = h.client_address[0]
         key = self.count.key(player, kind, item)
         if key not in self.count.lines:
             channel = self.numbers.get(key[2]) if kind == "catch-up" else None
-            self.make_room(player, self.streams.get(channel) if channel else None)
+            mark = self.streams.get(channel) if channel else None
+            self.make_room(player, mark)
+            left = self.short.get(mark, -LINGER[1]) + LINGER[1] - time.monotonic()
+            if left > 0:   # else the provider has both for a moment
+                time.sleep(left)
         playing = self.playing.get(key) or self.playing.setdefault(key, Playing(player, kind, item))
         playing.item = item   # a skip in catch-up is the same line with another time
         name = Name(self.name(kind, item))

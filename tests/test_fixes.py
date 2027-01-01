@@ -258,13 +258,14 @@ class Faults(Program, unittest.TestCase):
         r.close(), c.close()
 
     def test_another_format_each_time_is_no_flood(self):
-        h = http.client.HTTPConnection("127.0.0.1", self.port, timeout=40)
+        h, began = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30), time.time()
         h.request("GET", "/watch/changing")
         try:
-            h.getresponse().read(1 << 20)
+            r = h.getresponse()
+            while time.time() - began < 30 and r.read1(65536):
+                pass
         except OSError:
             pass
-        time.sleep(20)
         h.close()
         self.assertLess(self.asks.count("/fault/changing.ts"), 16)
 

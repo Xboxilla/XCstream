@@ -165,7 +165,7 @@ class KeyboardTests(Fixture,unittest.IsolatedAsyncioTestCase):
             await self.until(lambda:self.ui.app.is_running)
             try: yield self.ui
             finally:
-                if not task.done(): self.ui.app.exit(result=None)
+                if not task.done() and not self.ui.app.future.done(): self.ui.app.exit(result=None)
                 await asyncio.wait_for(task,3)
                 self.ui.worker.shutdown(wait=True,cancel_futures=True)
 

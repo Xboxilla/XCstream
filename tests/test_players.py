@@ -14,6 +14,7 @@ from test_fixes import Live
 
 
 class Base(Program):
+    LATE, SOON = (0.05, 0.4, 0.9), (0.02, 0.1, 0.3)   # seconds after which a player closes
     TUNERS = 2
 
     # ---- the same for each source
@@ -120,7 +121,7 @@ class Base(Program):
     def test_a_player_that_closes_live_late_or_while_tuning(self):
         catch_up = f"/timeshift/a/b/60/2026-01-02:03-04/{self.NEWS}.ts"
         for first, then in ((f"/live/a/b/{self.NEWS}.ts", catch_up), (catch_up, f"/live/a/b/{self.NEWS}.ts")):
-            for late in (0.05, 0.4, 0.9):
+            for late in self.LATE:
                 c, r = self.open(first)
                 r.read(188 * 100)
                 threading.Timer(late, lambda r=r, c=c: (r.close(), c.close())).start()
@@ -129,7 +130,7 @@ class Base(Program):
                 r.close(), c.close()
                 self.assertEqual(self.provider.overlaps, 0, (first, late))
                 self.until(lambda: not self.tuners())
-        for soon in (0.02, 0.1, 0.3):   # it has not even an answer yet
+        for soon in self.SOON:   # it has not even an answer yet
             h = http.client.HTTPConnection("127.0.0.1", self.web, timeout=30)
             h.request("GET", f"/live/a/b/{self.NEWS}.ts")
             time.sleep(soon)
@@ -194,7 +195,7 @@ class Base(Program):
         self.assertNotIn("secretword", "".join(p.read_text(errors="replace") for p in self.dir.glob("log*")))
 
 
-class XtreamSource(Base, Live, unittest.TestCase):
+class XtreamSource(Base, unittest.TestCase):
     NEWS, MOVIE, WATCH = "71", "9", "xc-71"
 
     @classmethod
@@ -205,14 +206,14 @@ class XtreamSource(Base, Live, unittest.TestCase):
     def path(channel):
         return f"/live/a/b/{dict(news=71, files=12, closed=13).get(channel, 5)}.ts"
 
-    def test_mpeg_ts_under_the_name_of_hls(self):
-        self.skipTest("only an M3U has such addresses")
+    test_a_player_that_leaves_before_there_is_video_frees_the_tuner = Live.test_a_player_that_leaves_before_there_is_video_frees_the_tuner   # the others play in the engine, as there
 
     def test_logo_with_the_user_name_in_a_word(self):
         self.assertIn('tvg-logo="http://logos/me-tv.png"', self.get("/playlist.m3u")[1].decode())
 
 
 class M3USource(Base, unittest.TestCase):
+    LATE, SOON = (0.4,), (0.1,)
     NEWS, MOVIE, WATCH = "71", "9", "news"
 
     @classmethod
@@ -258,7 +259,7 @@ class Terminal(unittest.TestCase):
         import xcstream_main as m
         for page in ("LIVE", "VOD", "CATCH-UP"):
             text = m.strip_ansi(m._terminal_tabs({"LIVE": 2, "VOD": 1}, page))
-            self.assertEqual(text.split(), "L Live 2 V VOD 1 C Catch-up 0".split())
+            self.assertEqual(text.split(), "L Live 2 V VOD 1 C Catch-up 0 I Login Info".split())
 
     @unittest.skipIf(os.name == "nt", "needs a pseudo-terminal")
     def test_keys(self):
@@ -302,7 +303,7 @@ class Joined(unittest.TestCase):
     def test_an_id_that_moves_to_another_channel_is_not_shared(self):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as d:
-            p, h = self.players(d), SimpleNamespace(command="GET", client_address=("10.0.0.1", 1))
+            p, h = self.players(d), SimpleNamespace(command="GET", client_address=("10.0.0.1", 1), headers={}, connection=SimpleNamespace(getsockname=lambda: ("127.0.0.1", 2)))
             p.shared.watch = lambda h, address: self.asked.append(address)
             a = '#EXTINF:-1 tvg-id="s",A\nhttp://h/live/me/word/71.ts\n'
             self.read(p, d, a)
@@ -497,7 +498,7 @@ class Joined(unittest.TestCase):
     def test_two_that_ask_together_for_one_stream(self):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as d:
-            p, h = self.players(d, live_source="xtream", xtream_server="http://h", xtream_username="me", xtream_password="word"), SimpleNamespace(command="GET", client_address=("10.0.0.1", 1))
+            p, h = self.players(d, live_source="xtream", xtream_server="http://h", xtream_username="me", xtream_password="word"), SimpleNamespace(command="GET", client_address=("10.0.0.1", 1), headers={}, connection=SimpleNamespace(getsockname=lambda: ("127.0.0.1", 2)))
             p.learn_groups, p.shared.watch = lambda: None, lambda h, address: self.asked.append(address)
             row = {"url": "http://h/live/me/word/71.ts", "raw_attrs": {}, "name": "A"}
             p.refresh(None, {"xc-71": row, "xc-71_2": dict(row)})

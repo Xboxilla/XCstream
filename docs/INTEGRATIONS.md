@@ -11,7 +11,9 @@ Use the addresses printed after Setup. Substitute the server's reachable hostnam
 
 ## Xtream players
 
-A player with an Xtream login can use either port as its server, for example `http://localhost:5005`. It gets the channels, movies, series and catch-up of the source, whether that is an Xtream login or an M3U. **Any user name and password are accepted**, as the playlist has no login either. Keep both ports on a trusted network.
+A player with an Xtream login can use either port as its server, for example `http://localhost:5005`. It gets the channels, movies, series and catch-up of the source, whether that is an Xtream login or an M3U. The user name is the name of the provider, or `xcstream` when it has none. The password is made at random for each provider. Press `I` in the terminal to see it with the links, when the account expires and how many lines are in use. Change it in Setup: **Network**, **Player Password**. The playlist at `/playlist.m3u` has no login, because recorders ask for it without one, and the password is in its addresses. So keep both ports on a trusted network.
+
+With [several providers](PROVIDERS.md#in-your-player) the server is the same for all, and the user name chooses the provider.
 
 Movies, episodes and catch-up do not pass through FFmpeg, the ring or recovery. The player's request goes to the provider, with the part of the file it asks for, and the answer comes back unchanged. Each takes a tuner for as long as it plays and 3 seconds more, or 30 seconds after the last piece of HLS. With all tuners in use the answer is 503 and the provider is not asked.
 
