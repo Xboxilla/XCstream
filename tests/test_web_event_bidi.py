@@ -35,7 +35,7 @@ def fixture():
 
 class WebEventBidi(unittest.TestCase):
     def test_parts_preserve_every_character_and_escape_markup(self):
-        for prefix, tail in (('T1: ', '  READY — MPEG-TS'), ('NO: ', ' DENIED — Active: 5/5')):
+        for prefix, tail in (('T1: ', '  READY — MPEG-TS'), ('', ' refused: all 5 tuners are in use')):
             for title in (*TITLES, '<script>alert("x")</script> & סוף.'):
                 message = prefix+'ערוץ 11 — '+title+tail
                 parts = M['_web_event_parts'](message)
@@ -49,7 +49,7 @@ class WebEventBidi(unittest.TestCase):
     def test_channel_only_and_non_tuner_messages(self):
         self.assertEqual(M['_web_event_html']('T2: أخبار.  STALLED — waiting'),
                          'T2: <bdi dir="auto">أخبار.</bdi>  STALLED — waiting')
-        for message in ('EPG updated — 2 programmes skipped', 'Unknown <event>',
+        for message in ('EPG updated — 2 programs skipped', 'Unknown <event>',
                         'T1: BBC One — Evening News.  READY — MPEG-TS'):
             self.assertEqual(M['_web_event_parts'](message), [message])
             self.assertEqual(M['_web_event_html'](message), html.escape(message))

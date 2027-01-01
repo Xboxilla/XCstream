@@ -9,11 +9,11 @@ Start with the time, tuner ID, active count and client. Compare the dashboard wi
 | STARTING or BUFFERED | Admission is not proof of a qualified upstream. Wait for READY and check media tool compatibility. |
 | STALLED → ABSORBED | Media resumed without restarting the pipeline. Look for repeated intervals before concluding there was an outage. |
 | SLATE ACTIVATED | The replacement was secured. A startup recovery ends in READY with Recovered; an established session can report RECOVERED. Check the log for preparation failures. |
-| DENIED or 503 | Compare active sessions with capacity. Repeated DVR retries can be a single displayed event. Check the individual requests on disk. |
+| Refused or 503 | Compare active sessions with capacity. Repeated DVR retries can be a single displayed event. Check the individual requests on disk. |
 | Buffer pressure | Inspect free space, reader speed and simultaneous tuner load. The ring is not an unlimited recording store. |
 | No update notice | A missing notice does not prove you have the newest release. See [update checks](UPDATES.md). |
 
-Enable Verbose Diagnostics under Logging for short investigations. Observer queue pressure, invalidation or lost observation detail does not by itself prove a dropped recording packet. Disable verbose output afterwards. Provide a short redacted excerpt, not a complete log or configuration. Remove URLs, peer addresses, credentials and identifying programme data.
+Enable Verbose Diagnostics under Logging for short investigations. Observer queue pressure, invalidation or lost observation detail does not by itself prove a dropped recording packet. Disable verbose output afterwards. Provide a short redacted excerpt, not a complete log or configuration. Remove URLs, peer addresses, credentials and identifying program data.
 
 ## Locate the break
 

@@ -34,11 +34,11 @@ class CombinedEPG(unittest.TestCase):
         self.assertEqual(root.find('programme').get('channel'), 'c')
         self.assertEqual(len(state.log_history), 1)
         self.assertEqual(state.log_history[0]['display_msg'],
-                         'EPG updated — 1 consolidated (1 conflicts), 1 channels and 1 programmes skipped')
+                         'EPG updated — 1 consolidated (1 conflicts), 1 channels and 1 programs skipped')
         self.assertEqual(state.log_history[0]['level'], 'WARN')
         records = [r[1] for r in disk.queue]
         self.assertTrue(any(r.startswith('EPG SKIP:') for r in records))
-        self.assertIn('EPG updated — 1 invalid programmes skipped', records)
+        self.assertIn('EPG updated — 1 invalid programs skipped', records)
         self.assertTrue(any('channel declarations consolidated' in r for r in records))
         self.assertNotIn(state.log_history[0]['msg'], records)
 
