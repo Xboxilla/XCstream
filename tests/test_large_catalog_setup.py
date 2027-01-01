@@ -83,6 +83,7 @@ class CatalogPolicy(base.Fixture,unittest.TestCase):
                     base.MODULE['_verify_setup_source'](self.provider())
                 fetch.assert_called_once()
 
+    @patch('xcstream.input_sources.SOURCE_INTERVAL', 0)  # each cycle downloads
     def test_corrections_follow_published_counts_not_response_or_file_identity(self):
         cfg=self.provider();m=base.MODULE;g=m['_load_initial_lineup'].__globals__
         a={'stream_id':7,'name':'A'};b=dict(a,name='B')

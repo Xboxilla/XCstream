@@ -21,7 +21,7 @@ XC_FIELDS = ('xtream_server', 'xtream_username', 'xtream_password')
 def backup_config(cfg, spec):
     """Project only this backup's fields into the existing Source pipeline."""
     mode = 'xtream' if spec.get('xtream_server') else 'm3u' if spec.get('playlist') else 'none'
-    return replace(cfg, standard_m3u_enabled=True, live_source=mode,
+    return replace(cfg, standard_m3u_enabled=True, live_source=mode, coaxial='', coaxial_provider='',
                    m3u_path=spec.get('playlist', ''), epg_source='none', xtream_epg_enabled=False,
                    **{key: spec.get(key, '') for key in XC_FIELDS})
 

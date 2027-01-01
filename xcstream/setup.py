@@ -9,13 +9,13 @@ import re
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
-from xcstream import __version__
+from xcstream import __version__, coaxial, login
 from xcstream.input_sources import is_url, checked_url, download, validate_xtream
 from xcstream.input_sources import check_input_cancelled, InputDownloadError, input_failure_kind
 
 from xcstream.custom_slate import validate_video
 from xcstream.setup_paths import setup_path
-from xcstream.source_setup import live_label, guide_label, interface_label, needs_lineup
+from xcstream.source_setup import live_label, guide_label, guide_shown, interface_label, needs_lineup
 
 
 def setup_text(text: str, style: str = '', *, reset: str = '') -> str:
@@ -186,6 +186,7 @@ class Setting:
             number = f'{value / self.scale:g}' if self.decimals is None else f'{value / self.scale:.{self.decimals}f}'
             return number + (f' {self.units(value / self.scale)}' if self.unit else '')
         if self.key == 'upstream_user_agent': return (value if editing else 'Custom') if value else 'Automatic'
+        if self.key == 'player_password' and not value: return 'Made at random'
         return value or ('Default' if self.key in ('log_file', 'buffer_dir') else 'Automatic')
 
     def units(self, number):
@@ -213,6 +214,7 @@ class Setting:
                 raise ValueError(f'Maximum: {self.maximum / self.scale:g} {self.units(self.maximum / self.scale)}'.rstrip() + '.')
             if isinstance(old, int) and not number.is_integer(): raise ValueError('Enter a whole number.')
             return int(number) if isinstance(old, int) else number
+        if self.key == 'player_password': return login.new()   # never typed: all providers are at one port, and the same one twice could mix them
         if raw == '-': return ''
         if any(ord(c) < 32 or ord(c) == 127 for c in raw): raise ValueError('Control characters are not allowed.')
         if self.path:
@@ -226,7 +228,7 @@ class Setting:
 # Explicit operator allowlist; KB/MB are binary units, stored in existing bytes.
 # Derived and retired fields deliberately have no editor.
 SECTIONS = {
-    'Tuners': ('Maximum simultaneous live sessions across all interfaces (1–64).', (
+    'Tuners': ('How many things can play at once from this provider: live, movies and catch-up. Use the number of connections it allows.', (
         Setting('available_tuners', 'Tuner Count', 'Configured tuner count shared across integrations (1–64).', minimum=1, maximum=64),)),
     'Buffering': ('Buffering helps absorb short stream interruptions.', (
         Setting('use_ramdisk', 'Prefer RAM', 'XCstream prefers RAM-backed storage when supported; disk fallback remains available.'),
@@ -247,7 +249,8 @@ SECTIONS = {
         Setting('m3u_host', 'Advertised Host', 'Address clients use to reach XCstream. - restores Automatic.'),
         Setting('proxy_port', 'Streaming Port', 'Live /watch and /direct listener.', minimum=1, maximum=65535),
         Setting('dashboard_port', 'Dashboard Port', 'Dashboard and generated playlist/guide listener.', minimum=1, maximum=65535),
-        Setting('upstream_user_agent', 'Upstream User-Agent', 'Enter a custom User-Agent. Enter keeps current; - restores default.'),)),
+        Setting('upstream_user_agent', 'Upstream User-Agent', 'Enter a custom User-Agent. Enter keeps current; - restores default.'),
+        Setting('player_password', 'Player Password', login.HELP),)),
     'Logging': ('Operational logs and optional troubleshooting detail.', (
         Setting('log_file', 'Log file path', 'Enter keeps current; - restores the default.', path=True),
         Setting('log_max_bytes', 'Maximum log size', 'Maximum log file size before rotation.', 'MB', 1024**2, 64*1024),
@@ -324,7 +327,7 @@ class GuideVerificationError(ValueError):
     def __init__(self, kind, status=None, *, subject='Guide'):
         guide = subject == 'Guide'
         messages = {
-            'empty': 'No usable programmes found.' if guide else 'No usable channels found.',
+            'empty': 'No usable programs found.' if guide else 'No usable channels found.',
             'timeout': 'Request timed out.',
             'transport': 'Could not retrieve ' + ('guide.' if guide else 'source.'),
             'auth': 'Authentication or access denied.',
@@ -380,6 +383,7 @@ class SetupSession:
         self.verify_source = verify_source
         self.verify_guide = verify_guide
         self.verification = {}
+        self.ours = {}   # of one of the other providers: the folders it was given, which nobody chose
 
     def field_edit(self, field, raw, config=None):
         trial = replace(config or self.candidate)
@@ -471,25 +475,28 @@ class SetupSession:
         return replace(self.candidate, custom_slate_video=path), duration
 
     def changed(self, keys):
-        return any(getattr(self.candidate, k) != getattr(self.defaults, k) for k in keys)
+        return any(getattr(self.candidate, k) not in (getattr(self.defaults, k), self.ours.get(k)) for k in keys)
 
     def summaries(self):
         c = self.candidate
         custom = lambda keys: 'Custom' if self.changed(keys) else 'Default'
-        network = custom(f.key for f in SECTIONS['Network'][1])
+        network = custom(f.key for f in SECTIONS['Network'][1] if not coaxial.sets(c, f.key) and f.key != 'player_password'
+                         and (not self.ours or c.own_ports or f.key == 'upstream_user_agent'))   # the others are not used then
         buffer = custom(f.key for f in SECTIONS['Buffering'][1])
         media = 'Custom' if c.ffmpeg_path or c.ffprobe_path else 'Default'
         slate = 'Custom' if c.custom_slate_video else 'Default'
         logging = custom(f.key for f in SECTIONS['Logging'][1])
         advanced = 'Custom' if 'Custom' in (buffer, media, slate, logging) else 'Default'
-        return dict(Integration=interface_label(c), **{'Guide':guide_label(c),
-                    'Tuners':str(c.available_tuners), 'Network':network, 'Advanced':advanced,
+        return dict(Integration=interface_label(c), **{'Guide':guide_shown(c),
+                    'Tuners':str(coaxial.tuners(c)), 'Network':network, 'Advanced':advanced,
                     'Buffer Storage':buffer, 'Media Tools':media, 'Slate':slate, 'Logging':logging})
 
     def summary_rows(self):
         values = self.summaries()
         rows = [('Integration', values['Integration'])]
         if needs_lineup(self.candidate): rows.append(('Source', live_label(self.candidate)))
+        others = [p['name'] for p in self.candidate.providers]
+        if others: rows.append(('Providers', ', '.join([self.candidate.provider_name or 'Provider 1', *others][:4]) + (f' and {len(others) - 3} more' if len(others) > 3 else '')))
         return rows + [('Guide', values['Guide']), ('Tuner Count', values['Tuners']),
                        ('Network', values['Network']), ('Advanced', values['Advanced'])]
 
@@ -509,8 +516,13 @@ def terminal_setup(config, path: Path, validate, *, input_fn=input, output=print
                    qualify_tools=None, qualify_tool=None, qualify_pair=None,
                    endpoint_host=None, endpoint_urls=None, version=__version__,
                    media_origin=None, verify_source=None, verify_guide=None,
-                   terminal_input=None, terminal_output=None):
-    """Full-screen Setup only. Import its dependency lazily, never on headless startup."""
+                   terminal_input=None, terminal_output=None, others=None, provider='', fresh=None, outcome=None,
+                   entry=None, at=None, unread=''):
+    """`others`: a dict when more providers can be added here. It has the one to open next, or stays empty.
+    `fresh`: the saved settings, when Initial Setup is done again. `outcome` is told whether it was saved.
+    `entry`: what Setup of one of the other providers has to know about its place in the list. `at`: opens the list of
+    providers, after one of them was open. `unread`: why the settings file cannot be used; it is kept beside the new one.
+    `provider`: the name of the one this is for, if it is not the first. Full-screen Setup only. Import its dependency lazily, never on headless startup."""
     if terminal_input is None and (not sys.stdin.isatty() or not sys.stdout.isatty()
                                    or os.environ.get('TERM') == 'dumb'):
         raise ValueError('Setup requires an interactive terminal (at least 45 columns by 24 rows).')
@@ -525,14 +537,22 @@ def terminal_setup(config, path: Path, validate, *, input_fn=input, output=print
         verify_source=verify_source, verify_guide=verify_guide)
     ui = SetupApplication(session, first_run=first_run, version=version,
         endpoint_urls=endpoint_urls, restart_notice=restart_notice,
-        terminal_input=terminal_input, terminal_output=terminal_output)
+        terminal_input=terminal_input, terminal_output=terminal_output, others=others is not None, provider=provider, fresh=fresh,
+        entry=entry, at=at, unread=unread)
     result = ui.run()
+    if outcome is not None: outcome.update(saved=ui.saved, removed=ui.removed)
+    if ui.again:
+        others['again'] = True
+        return result
+    if ui.other:
+        others.update(ui.other, added=ui.added)
+        return result
     if ui.saved:
         output('✓ Configuration saved')
         output('Media Server URLs')
         for label, url in ui.urls: output(f'{label}: {url}')
         if ui.url_warning: output(ui.url_warning)
-        if first_run and result is None: output('Configuration saved. XCstream not started.')
-    elif result is None:
-        output('Setup cancelled.')
+        if first_run and fresh is None and result is None: output('Configuration saved. XCstream not started.')
+    elif result is None and fresh is None and not provider:
+        output('Setup closed.' + ('' if at and at.get('saved') else ' Nothing was saved.'))
     return result

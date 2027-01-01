@@ -255,9 +255,9 @@
       "send_response_only": "e25d23e5bad1026e48aab0036b37a935a4504a2c2af66af79a231dfa319289ba"
     }
   },
-  "reader": "d744c2f8f36d403ac25389cb1ed5a96dcbf3b90437c74c957f43deee64031b26",
+  "reader": "6bb5a3712a6bee2950108839ed560ed4dc55cf9115354b7aea0ff6b60a6e0dcf",
   "writer": {
-    "_start_ts_public_writer": "40b56856ef69110821f9924bc6879abf623c3f4bd4ec181ce9cfc3875cadbced",
+    "_start_ts_public_writer": "12908965f900ecf9c54fa13d82914c7e5ee8fe0eb6811a9b9bdc17318e0c1df7",
     "_stop_ts_publication": "167ff8955e4da80baddd381a0769ec8c479f92b0a460128e5a7d942338081f9f"
   }
 }

@@ -136,6 +136,7 @@ class AddressSelection(unittest.TestCase):
 
 
 class Startup(base.Fixture,unittest.TestCase):
+    @patch('xcstream.input_sources.SOURCE_INTERVAL', 0)  # each cycle downloads
     def test_single_initial_fetch_then_changed_scheduled_lineup_is_published(self):
         m=base.MODULE;g=m['_load_initial_lineup'].__globals__
         cfg=replace(self.cfg,live_source='m3u',m3u_path='https://fixture.invalid/list',epg_source='none')

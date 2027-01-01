@@ -165,7 +165,7 @@ class KeyboardTests(Fixture,unittest.IsolatedAsyncioTestCase):
             await self.until(lambda:self.ui.app.is_running)
             try: yield self.ui
             finally:
-                if not task.done(): self.ui.app.exit(result=None)
+                if not task.done() and not self.ui.app.future.done(): self.ui.app.exit(result=None)
                 await asyncio.wait_for(task,3)
                 self.ui.worker.shutdown(wait=True,cancel_futures=True)
 
@@ -277,6 +277,20 @@ class KeyboardTests(Fixture,unittest.IsolatedAsyncioTestCase):
             await self.key('\x1b'); await self.key('\x1b'); await self.key('s'); await self.key('\r')
             self.assertTrue(self.ui.saved); self.assertEqual(verify.call_count,2)
 
+    async def test_a_wrong_login_is_kept_to_be_corrected(self):
+        self.session.verify_source=Mock(side_effect=ValueError('refused'))
+        async with self.running():
+            await self.key('1'); await self.key('4'); await self.key('1')
+            for word in ('http://127.0.0.1:9','me','wrong-word'): await self.key(word+'\r')
+            self.assertEqual(self.ui.screen.name,'Source unavailable')
+            await self.key('4'); self.assertEqual(self.ui.editor.current,'http://127.0.0.1:9')   # Enter Login Again
+            await self.key('\x1b'); self.assertEqual(self.ui.screen.name,'Source')
+            self.assertEqual(self.ui.cfg.xtream_server,'')
+            await self.key('1'); await self.key('\r'); self.assertEqual(self.ui.editor.current,'me')
+            await self.key('\r'); self.assertNotIn('wrong-word',self.text())
+            await self.key('\r')
+            self.assertEqual(self.session.verify_source.call_args.args[0].xtream_password,'wrong-word')
+
     async def test_guide_overrides_and_leaving_provider_transaction(self):
         self.session.candidate=replace(self.cfg,live_source='xtream',xtream_server='https://fixture.invalid',
             xtream_username='u',xtream_password='p',epg_source='xtream',xtream_epg_enabled=True)
@@ -284,6 +298,7 @@ class KeyboardTests(Fixture,unittest.IsolatedAsyncioTestCase):
             await self.key('1'); await self.key('4'); await self.key('2'); await self.key(str(self.m3u)+'\r')
             self.assertEqual(self.ui.screen.name,'Source')
             self.assertEqual((self.ui.cfg.live_source,self.ui.cfg.epg_source),('m3u','none'))
+            self.assertEqual(self.ui.message,'Source: Verified. Guide is now None, because it came from the old source.')
             await self.key('\x1b'); self.assertEqual(self.ui.cfg.live_source,'m3u')
             self.assertEqual(self.ui.cfg.xtream_password,'p')
 

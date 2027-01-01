@@ -70,7 +70,8 @@ class TSOnlyContractTests(unittest.TestCase):
 
     def test_automatic_buffer_is_runtime_only(self):
         cfg = self.Config()
-        self.assertEqual(cfg.runtime_buffer_dir, "/private/tmp/xcstream_buffers")
+        folder = "/private/tmp" if Path("/private/tmp").is_dir() else tempfile.gettempdir()
+        self.assertEqual(cfg.runtime_buffer_dir, folder + "/xcstream_buffers")
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "XCstream.json"
             cfg.write_to(path)
