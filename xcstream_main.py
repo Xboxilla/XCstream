@@ -4547,7 +4547,7 @@ class EmulatorState:
                 entry.update(_retry_key=key, _retry_at=now, _attempts=attempts,
                              _retry_enabled=CFG.recent_events_consolidation)
                 if attempts > 1:
-                    head, peer, tail = clean_display.rpartition(" (player ")
+                    head, peer, tail = clean_display.rpartition(" (Player ")
                     entry["display_msg"] = (f"{head} · {attempts} attempts{peer}{tail}" if peer
                                             else f"{clean_display} · {attempts} attempts")
             if acquisition is None:
@@ -4985,8 +4985,8 @@ def _no_tuner_log_message(
     )
     peer = " ".join(str(peer_ip).split())
     return (
-        f"{label} refused: {'the only tuner is' if capacity == 1 else f'all {capacity} tuners are'}"
-        f" in use (player {peer})"
+        f"NO: {label} REFUSED — Tuners: "
+        f"{max(0, int(occupied))}/{max(0, int(capacity))} (Player {peer})"
     )
 
 
@@ -10481,7 +10481,7 @@ class XCstreamProxyHandler(BaseHTTPRequestHandler):
                     peer_ip,
                 )
                 log(event_message, "WARN", recent_key=(
-                    channel_id, event_message.rsplit(" refused: ", 1)[0], peer_ip))
+                    channel_id, event_message.rsplit(" — Tuners: ", 1)[0], peer_ip))
                 self._send_plain(503, b"ALL SLOTS BUSY")
                 return
 
@@ -10937,8 +10937,6 @@ def terminal_hud_loop() -> None:
             recovery_seconds = _total_recovery_seconds()
             with _lineup_lock:
                 lineup_n = len(UPSTREAM_LINEUP)
-            if health == "GREEN" and has_lineup(CFG) and not lineup_n:
-                h_dot, h_lbl = f"{cY}●{RST}", f"{cY}NO CHANNELS{RST}"
 
             absorbed_str = f"{W}{total_absorbed}{RST}"
             recovery_summary = _format_recovery_summary(
@@ -10949,7 +10947,7 @@ def terminal_hud_loop() -> None:
             buffer_display = f"{disk_mb:4.0f} MB"
             sysbar_parts = [
                 f"{h_dot} {h_lbl}",
-                *([f"{DIM}Lineup:{RST} {W}{lineup_n}{RST}"] if has_lineup(CFG) else []),
+                *([f"{DIM}Lineup:{RST} {W if lineup_n else cY}{lineup_n}{RST}"] if has_lineup(CFG) else []),
                 f"{DIM}Active:{RST} {W}{active_n}/{CFG.available_tuners}{RST}",
                 f"{DIM}◉ Absorbed:{RST} {absorbed_str}",
                 f"{DIM}↻ Recovered:{RST} {recovery_str}",
@@ -11168,8 +11166,7 @@ def _web_event_parts(message: str) -> list[str]:
     """Split established event labels for HTML isolation only; retain all text."""
     if not any(unicodedata.bidirectional(c) in ("R", "AL") for c in message):
         return [message]
-    match = (re.match(r"^()(.+)( refused: (?:all \d+ tuners are|the only tuner is) in use.*)$", message)
-             or re.match(r"^(T\d+: )(.+?)(  \S.*)$", message))
+    match = re.match(r"^((?:T\d+|NO): )(.+?)(  \S.*| REFUSED —.*)$", message)
     if not match:
         return [message]
     prefix, label, operation = match.groups()
@@ -11206,12 +11203,10 @@ def _render_web_status_line(status: dict) -> str:
     health_label = {
         "GREEN": "NOMINAL", "YELLOW": "DEGRADED", "RED": "OUTAGE",
     }.get(status["health"], status["health"])
-    if status["health"] == "GREEN" and has_lineup(CFG) and not status["lineup_count"]:
-        health_color, health_label = "#d29922", "NO CHANNELS"
     absorbed_color = "#c9d1d9"
     lineup_markup = (
         f'<span class="sep">│</span><span class="compact-metric"><span class="dim">Lineup:</span> '
-        f'<span id="sb-lineup">{status["lineup_count"]}</span></span>'
+        f'<span id="sb-lineup" style="color:{"#c9d1d9" if status["lineup_count"] else "#d29922"}">{status["lineup_count"]}</span></span>'
         if has_lineup(CFG) else ""
     )
     recoveries_color = "#c9d1d9"
@@ -11245,7 +11240,7 @@ _WEB_CHROME_CSS = f"""
     .sysbar span{{display:inline-flex;align-items:center;gap:6px}}
     .sep{{color:#30363d}}
     .dim{{color:#8b949e}}
-    #health-lbl{{min-width:{HEALTH_LABEL_WIDTH}ch;white-space:pre}}
+    #health-lbl{{width:{HEALTH_LABEL_WIDTH}ch;white-space:pre}}
     .sysbar .compact-metric{{gap:1ch}}
 
 """
@@ -11284,13 +11279,12 @@ function applyWebStatus(d,titleSuffix){{
     notice.href=valid?u.url:'';
   }}
   const lineup=document.getElementById('sb-lineup');
-  const empty=d.health==='GREEN'&&lineup&&!d.lineup_count;
-  const hc=empty?'#d29922':{{GREEN:'#3fb950',YELLOW:'#d29922',RED:'#f85149'}}[d.health]||'#8b949e';
-  const hl=empty?'NO CHANNELS':{{GREEN:'NOMINAL',YELLOW:'DEGRADED',RED:'OUTAGE'}}[d.health]||d.health;
+  const hc={{GREEN:'#3fb950',YELLOW:'#d29922',RED:'#f85149'}}[d.health]||'#8b949e';
+  const hl={{GREEN:'NOMINAL',YELLOW:'DEGRADED',RED:'OUTAGE'}}[d.health]||d.health;
   document.getElementById('health-dot').style.color=hc;
   document.getElementById('health-lbl').style.color=hc;
   document.getElementById('health-lbl').textContent=hl.padEnd({HEALTH_LABEL_WIDTH},' ');
-  if(lineup)lineup.textContent=String(d.lineup_count);
+  if(lineup){{lineup.textContent=String(d.lineup_count);lineup.style.color=d.lineup_count?'#c9d1d9':'#d29922';}}
   document.getElementById('sb-active').textContent=d.active_tuners+'/'+d.total_tuners;
   const absorbed=document.getElementById('sb-absorbed');
   absorbed.textContent=d.total_absorbed;absorbed.style.color='#c9d1d9';

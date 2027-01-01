@@ -84,21 +84,20 @@ class WebMetricSpacingTests(unittest.TestCase):
         self.assertIn('<span style="gap:0"><span id="sb-recoveries" style="color:#c9d1d9">0</span></span>', html)
 
     def test_health_keeps_fixed_width_and_is_not_compact(self):
-        self.assertIn('#health-lbl{min-width:8ch;white-space:pre}', self.css)
+        self.assertIn('#health-lbl{width:8ch;white-space:pre}', self.css)
         for health, label, color in (('GREEN','NOMINAL','#3fb950'),
                                      ('YELLOW','DEGRADED','#d29922'),
                                      ('RED','OUTAGE','#f85149')):
             html = self.env['_render_web_status_line'](self.status() | dict(health=health))
             self.assertIn(f'<span><span id="health-dot" style="color:{color}">●</span><span id="health-lbl" style="color:{color}">{label:<8}</span></span>', html)
 
-    def test_an_empty_lineup_is_not_nominal(self):
-        for health, has, shown in (('GREEN', True, 'NO CHANNELS'), ('RED', True, 'OUTAGE'), ('GREEN', False, 'NOMINAL')):
-            with patch.object(self.env['CFG'], 'standard_m3u_enabled', has):
-                html = self.env['_render_web_status_line'](self.status(0) | dict(health=health))
-            self.assertEqual(self.value(html, 'health-lbl').strip(), shown)
-        self.assertIn('color:#3fb950', html)
+    def test_an_empty_lineup_is_amber(self):
+        for n, color in ((0, '#d29922'), (7, '#c9d1d9')):
+            html = self.env['_render_web_status_line'](self.status(n))
+            self.assertIn(f'<span id="sb-lineup" style="color:{color}">{n}</span>', html)
+            self.assertEqual(self.value(html, 'health-lbl').strip(), 'NOMINAL')
         node = os.environ.get('NODE_BINARY') or shutil.which('node')
         self.assertTrue(node, 'Node.js required for JavaScript execution')
         script = ("const elements={};const document={getElementById:id=>elements[id]||(elements[id]={style:{}})};\n" + self.env['_web_status_script']()
-                  + ';applyWebStatus(' + json.dumps(self.status(0) | dict(version='1', uptime='')) + ');const l=elements["health-lbl"];console.log(l.textContent+l.style.color)')
-        self.assertEqual(subprocess.check_output([node, '-e', script], text=True, timeout=10).strip(), 'NO CHANNELS#d29922')
+                  + ';applyWebStatus(' + json.dumps(self.status(0) | dict(version='1', uptime='')) + ');const l=elements["sb-lineup"],h=elements["health-lbl"];console.log(l.textContent+l.style.color+h.textContent+h.style.color)')
+        self.assertEqual(subprocess.check_output([node, '-e', script], text=True, timeout=10).strip(), '0#d29922NOMINAL #3fb950')

@@ -1,4 +1,4 @@
-"""The line of numbers in the terminal: whole items or none, and no NOMINAL without channels."""
+"""The line of numbers in the terminal: whole items or none, and an amber 0 without channels."""
 import io
 from types import SimpleNamespace
 import unittest
@@ -27,8 +27,9 @@ class TerminalMetrics(unittest.TestCase):
 
     def test_no_channels(self):
         line = self.line(80, {})
-        self.assertIn(M['cY'] + 'NO CHANNELS', line)
-        self.assertNotIn('NOMINAL', line)
+        self.assertIn(M['cY'] + '0' + M['RST'], line)   # only that: the next refresh can bring them
+        self.assertIn(M['cG'] + 'NOMINAL', line)
+        self.assertIn(M['W'] + '1' + M['RST'], self.line(80, {'1': {}}))
 
 
 if __name__ == '__main__':
