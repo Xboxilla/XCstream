@@ -228,6 +228,31 @@ class Whole(Base):
             time.sleep(.1)
         self.assertEqual((len(sending), self.active()), (0, 0))   # those left open do not keep the tuner
 
+    def test_a_long_pause_ends(self):
+        """It keeps its connection open and takes nothing, as with the TV turned off."""
+        sending = set()
+        def body(h):
+            sending.add(h)
+            h.send_response(200), h.end_headers()
+            try:
+                while True:
+                    h.wfile.write(b"G" * 65536)
+            except OSError:
+                sending.discard(h)
+            h.close_connection = True
+        self.src.pages[:0] = [("/movie/", body)]
+        with unittest.mock.patch("xcstream.passthrough.PAUSED", 3):
+            c, r = self.open("/movie/a/b/9.mkv")
+            for _ in range(10):   # it takes something, with breaks: that is no pause. Systems keep some MB on the way
+                r.read(8 << 20)
+                time.sleep(.6)
+            self.assertEqual((len(sending), self.active()), (1, 1))
+            time.sleep(3 + LINGER + 2)
+            self.assertEqual((len(sending), self.active()), (0, 0))
+            again, r = self.open("/movie/a/b/9.mkv", Range="bytes=5-")   # and goes on when it is asked again
+            self.assertEqual(len(r.read(1000)), 1000)
+            again.close(), c.close()
+
     def test_impatient_players_at_random(self):
         """Some leave, some skip, some keep an old request open. Worth running on Linux, which is where this failed."""
         sending, most, lock, end = {}, [], threading.Lock(), time.time() + 8   # who sends each title
