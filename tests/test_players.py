@@ -69,6 +69,35 @@ class Base(Program):
         self.until(lambda: self.tuners()[0]["title"].startswith("The Show, Fri Jan 2, "))
         self.assertEqual((self.tuners()[0]["display_status"], self.tuners()[0]["channel"]), ("● CATCH-UP", "News, Local"))
 
+    def large_parts(self, path, kind, page, title):
+        """A player that takes 20 MB at once, closes, plays that from its memory, and asks for the next part."""
+        self.provider.large.set()
+        self.addCleanup(self.provider.large.clear)
+        part, size, begun = 20 << 20, 6 * len(FILE), len((self.dir / "log").read_text(errors="replace"))
+        other, rows = self.open("/live/a/b/5.ts", X_Forwarded_For="10.0.0.1"), []
+        row = lambda: [(t["id"], t["title"]) for t in self.tuners() if t["display_status"] == page]
+        for at in (0, part):
+            code, body, _ = self.get(path, Range=f"bytes={at}-{at + part - 1}")
+            self.assertEqual((code, len(body)), (206, part))
+            self.until(lambda: row() and row()[0][1].startswith(title))
+            end = time.time() + 6   # longer than LINGER
+            while time.time() < end:
+                rows += row() or [None]
+                self.assertNotIn(f"/{path.split('/')[1]}/", "".join(self.still_open()))
+                time.sleep(.5)
+            before = len(self.provider.asked)
+            for wanted in (f"/movie/a/b/{self.MOVIE}.mp4", f"/live/a/b/{self.NEWS}.ts"):
+                self.assertEqual(self.get(wanted, X_Forwarded_For="10.0.0.9")[0], 503)   # whoever watches keeps it
+            self.assertEqual(len(self.provider.asked), before)
+        self.assertEqual(self.get(path, Range=f"bytes={2 * part}-")[0], 206)
+        log = [line for line in (self.dir / "log").read_text(errors="replace")[begun:].splitlines() if f"{kind}: " in line]
+        self.assertEqual((len(set(rows)), sum("STARTED" in x for x in log), sum("STOPPED" in x for x in log)), (1, 1, 0), log)
+        self.assertEqual(max(n for asked, n in self.provider.most.items() if not asked.startswith("/live/")), 1)
+        c, r = self.open(f"/live/a/b/{self.NEWS}.ts")   # the same player goes on to live
+        self.assertEqual((r.status, row(), self.provider.overlaps), (200, [], 0))
+        for x in (r, c, other[1], other[0]):
+            x.close()
+
     def test_when_full_the_provider_is_not_asked(self):
         held = [self.open(f"/movie/a/b/{self.MOVIE}.mp4", X_Forwarded_For=f"10.0.0.{i}") for i in range(self.TUNERS)]
         self.assertEqual([r.status for _, r in held], [200] * self.TUNERS)
@@ -208,6 +237,9 @@ class XtreamSource(Base, unittest.TestCase):
 
     test_a_player_that_leaves_before_there_is_video_frees_the_tuner = Live.test_a_player_that_leaves_before_there_is_video_frees_the_tuner   # the others play in the engine, as there
 
+    def test_catch_up_in_large_parts_plays_all_the_time(self):
+        self.large_parts(f"/timeshift/a/b/60/2026-01-02:03-04/{self.NEWS}.ts", "Catch-up", "● CATCH-UP", "The Show")
+
     def test_logo_with_the_user_name_in_a_word(self):
         self.assertIn('tvg-logo="http://logos/me-tv.png"', self.get("/playlist.m3u")[1].decode())
 
@@ -232,6 +264,9 @@ class M3USource(Base, unittest.TestCase):
         self.assertIn("/live/me/word/912.ts", self.provider.asked)
         self.assertEqual(len(r.read(188 * 500)), 188 * 500)
         r.close(), c.close()
+
+    def test_a_movie_in_large_parts_plays_all_the_time(self):
+        self.large_parts(f"/movie/a/b/{self.MOVIE}.mp4", "Movie", "● VOD", "The Film")
 
     def test_movie_in_the_playlist_goes_around_the_engine(self):
         self.assertRegex(self.get("/playlist.m3u")[1].decode(), r",The Film\nhttp://[^/]+/movie/xcstream/xcstream/9\.mp4\n")

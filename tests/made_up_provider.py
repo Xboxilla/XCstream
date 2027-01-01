@@ -46,6 +46,7 @@ class Provider(http.server.ThreadingHTTPServer):
         self.overlaps = 0   # live and catch-up of one channel at once
         self.drop = threading.Event()   # ends live connections
         self.moved = threading.Event()  # another address for one channel
+        self.large = threading.Event()  # files are six times as large
         self.away = threading.Event()   # refuses them
         self.here = "http://127.0.0.1:%d" % self.server_address[1]
         threading.Thread(target=self.serve_forever, daemon=True).start()
@@ -142,16 +143,17 @@ class Answer(http.server.BaseHTTPRequestHandler):
                 at = to
                 time.sleep(0.1)
             return
-        m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
-        a, b = (int(m[1]), min(int(m[2] or len(FILE) - 1), len(FILE) - 1)) if m else (0, len(FILE) - 1)
+        m, size = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or ""), len(FILE) * (6 if self.server.large.is_set() else 1)
+        a, b = (int(m[1]), min(int(m[2] or size - 1), size - 1)) if m else (0, size - 1)
         self.send_response(206 if m else 200)
         self.send_header("Content-Type", "video/mp4")
         self.send_header("Content-Length", str(b - a + 1))
         if m:
-            self.send_header("Content-Range", f"bytes {a}-{b}/{len(FILE)}")
+            self.send_header("Content-Range", f"bytes {a}-{b}/{size}")
         self.end_headers()
         while a <= b:
-            a += self.wfile.write(FILE[a:min(b + 1, a + 65536)])
+            at = a % len(FILE)
+            a += self.wfile.write(FILE[at:min(at + b + 1 - a, at + 65536)])
 
 
 @unittest.skipUnless(FFMPEG, "needs FFmpeg")
@@ -217,6 +219,11 @@ class Program:
 
     def tuners(self):
         return [t for t in json.loads(self.get("/api/status.json")[1])["tuners"] if t["status"] not in ("IDLE", "DEAD")]
+
+    def still_open(self):
+        """What the provider sends now."""
+        with self.provider.lock:
+            return [path for path, c in self.provider.open if not closed(c)]
 
     def until(self, what, seconds=15):
         end = time.time() + seconds

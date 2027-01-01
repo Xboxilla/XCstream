@@ -19,6 +19,10 @@ HOW LONG A TUNER IS KEPT
 
     - LINGER seconds after the last request ends, because a player that skips comes back.
     - PIECES seconds after the last piece of HLS, which never says that it is done.
+    - STAYS seconds after the last part of what is really watched, which is when WATCHED bytes of it went
+      out. Many players take a large part in a second, close, and play that from their memory before they
+      ask for the next one. Nobody else gets the tuner in between, and no connection is open then. It ends
+      early when the same player goes on to something else, see go_on().
 
     count = TunerCount(take, give)
 
@@ -27,6 +31,8 @@ HOW LONG A TUNER IS KEPT
 
     with count.using("192.168.1.20", "movie", "9", "Movie: The Title", PIECES) as turn:
         pass_through(handler, address, turn=turn)       # one piece of HLS
+
+`using(..., sent=f)`: f() is how many bytes of it the player got so far. Without it nothing counts as watched.
 
 `take(name)` returns a tuner, or None when all are in use. `give(tuner)` gives it back. Both
 are called with a lock held, so they have to be quick and must not call this again.
@@ -38,6 +44,9 @@ from contextlib import contextmanager
 KEPT = 2       # seconds the connection of a small part is kept for the next part, see small_part() in passthrough.py
 LINGER = 3     # seconds a tuner is kept after the last request ends
 PIECES = 30    # seconds it is kept after the last piece of HLS: players fetch some ahead, then wait
+STAYS = 60     # seconds it is kept after the last part of something that is watched
+WATCHED = 16 << 20   # bytes. ffprobe takes up to 14 MB of a file to look at it, a third of that only into the buffers on the way
+ANSWER = 4096        # bytes. An answer without video, such as a refusal, is not larger
 SWITCH = 1     # seconds a player that changes to something else may take to close what it had
 
 
@@ -146,7 +155,8 @@ class TunerCount:
     def __init__(self, take, give, rename=lambda tuner, name: None, clock=time.monotonic):
         self.take, self.give, self.rename, self.clock = take, give, rename, clock
         self.lock = threading.RLock()
-        self.lines = {}   # (player, kind, item) -> {"tuner", "turn", "open", "until"}
+        self.lines = {}   # (player, kind, item) -> {"tuner", "turn", "open", "until", "last", "on"}
+        self.before = {}  # the same -> (bytes, when), of what was given back: smaller parts with long waits count together too
         threading.Thread(target=self.watch, daemon=True).start()
 
     def start(self, player, kind, item, name):
@@ -166,17 +176,19 @@ class TunerCount:
             self.tidy()
             key = self.key(player, kind, item)
             if key not in self.lines:
+                self.go_on(player, key)
                 tuner = self.take(name)
                 if tuner is None and self.let_go(player):   # it went on to something else: do not make it wait for its own tuner
                     tuner = self.take(name)
                 if tuner is None:
                     raise NoTuner(name)
-                self.lines[key] = {"tuner": tuner, "turn": Turn(), "open": 0, "until": 0, "item": item}
+                self.lines[key] = {"tuner": tuner, "turn": Turn(), "open": 0, "until": 0, "last": 0, "item": item}
             line = self.lines[key]
             if line["item"] != item:   # the same channel from another time on
                 line["item"] = item
                 self.rename(line["tuner"], name)
             line["open"] += 1
+            line["on"] = True
             return line
 
     @staticmethod
@@ -185,20 +197,27 @@ class TunerCount:
         time on, so there it is the channel only: "71" of "71 2026-12-28:18-30"."""
         return player, kind, item.partition(" ")[0] if kind == "catch-up" else item
 
-    def stop(self, line, stay=LINGER):
+    def stop(self, line, stay=LINGER, watched=False):
         with self.lock:
             line["open"] -= 1
             line["until"] = max(line["until"], self.clock() + stay)
+            if watched and line["on"]:
+                line["last"] = self.clock() + STAYS
 
     @contextmanager
-    def using(self, player, kind, item, name, stay=LINGER):
-        """A tuner for as long as this lasts, however it ends, and `stay` seconds more."""
+    def using(self, player, kind, item, name, stay=LINGER, sent=lambda: 0):
+        """A tuner for as long as this lasts, however it ends, and `stay` seconds more, or STAYS when it is watched."""
         line = self.start(player, kind, item, name)
         line["hls"] = line.get("hls") or stay == PIECES
+        before = sent()
+        with self.lock:
+            begun = line.setdefault("sent", before - self.before.pop(self.key(player, kind, item), (0, 0))[0])
         try:
             yield MyTurn(line["turn"], PIECE_TURN if line["hls"] else FILE_TURN, stay == PIECES)
         finally:
-            self.stop(line, stay)
+            now = sent()
+            line["got"] = now - begun, self.clock()
+            self.stop(line, stay, now - begun >= WATCHED and now - before > ANSWER)
 
     def name(self, kind, item, name):
         """A title that had to be looked up. The video never waits for it."""
@@ -206,6 +225,16 @@ class TunerCount:
             for (_, k, _), line in self.lines.items():
                 if (k, line["item"]) == (kind, item):
                     self.rename(line["tuner"], name)
+
+    def go_on(self, player, to=None):
+        """This player begins something else, so what it had is not watched any more and is kept no longer than
+        LINGER or PIECES. Also what it has open still: many players close the old one after they open the new one."""
+        with self.lock:
+            for key, line in self.lines.items():
+                if key[0] == player:
+                    line["on"], line["last"] = False, 0
+            self.before = {k: b for k, b in self.before.items() if k[0] != player or k == to}   # looking at many things is not watching
+            self.tidy()
 
     def let_go(self, player):
         """Give back what this player has finished with, without the wait. True if there was any."""
@@ -221,12 +250,15 @@ class TunerCount:
             now = self.clock()
             for line in self.lines.values():
                 line["turn"].drop(KEPT)
-            self.end([k for k, l in self.lines.items() if not l["open"] and l["until"] <= now])
+            self.before = {k: b for k, b in self.before.items() if now - b[1] < STAYS}
+            self.end([k for k, l in self.lines.items() if not l["open"] and max(l["until"], l["last"]) <= now])
 
     def end(self, keys):
         for key in keys:
             line = self.lines.pop(key)
             tuner = line["tuner"]
+            if line["on"] and "got" in line:
+                self.before[key] = line["got"]
             line["turn"].drop()   # before the tuner is given back
             try:
                 self.give(tuner)

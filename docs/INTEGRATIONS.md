@@ -15,7 +15,7 @@ A player with an Xtream login can use either port as its server, for example `ht
 
 With [several providers](PROVIDERS.md#in-your-player) the server is the same for all, and the user name chooses the provider.
 
-Movies, episodes and catch-up do not pass through FFmpeg, the ring or recovery. The player's request goes to the provider, with the part of the file it asks for, and the answer comes back unchanged. Each takes a tuner for as long as it plays and 3 seconds more, or 30 seconds after the last piece of HLS. With all tuners in use the answer is 503 and the provider is not asked.
+Movies, episodes and catch-up do not pass through FFmpeg, the ring or recovery. The player's request goes to the provider, with the part of the file it asks for, and the answer comes back unchanged. Each takes a tuner for as long as it plays and 3 seconds more, or 30 seconds after the last piece of HLS. Many players take a large part, close the connection and play from memory. So once 16 MB of a title went out, its tuner is kept until 60 seconds after the last part, and no other player can take it. It is given back sooner when the same player goes on to something else. With all tuners in use the answer is 503 and the provider is not asked.
 
 One player with one title has one connection to the provider. A new request closes the one before it first. Players behind a reverse proxy on the same machine are told apart by `X-Forwarded-For`.
 

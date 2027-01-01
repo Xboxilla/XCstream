@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 from xcstream import catalog, passthrough, tunercount
 import players_example as example
 from made_up_provider import closed
-from xcstream.tunercount import LINGER, PIECES, NoTuner, TunerCount
+from xcstream.tunercount import LINGER, PIECES, STAYS, WATCHED, NoTuner, TunerCount
 
 
 
@@ -867,7 +867,7 @@ class Whole(Base):
 
 class Counting(unittest.TestCase):
     def setUp(self):
-        self.now, self.free, self.said = 100.0, 2, []
+        self.now, self.free, self.said, self.got = 100.0, 2, [], {}
         self.count = TunerCount(self.take, self.give, clock=lambda: self.now)
 
     def take(self, name):
@@ -893,6 +893,73 @@ class Counting(unittest.TestCase):
             self.assertEqual((self.free, self.said), (1, ["Film"]))   # taken once
         self.later(LINGER)
         self.assertEqual(self.free, 2)
+
+    def part(self, player="a", kind="movie", item="9", size=WATCHED, stay=LINGER):
+        """One request that `size` bytes go out for."""
+        got = self.got.setdefault((player, kind, item), [0])
+        with self.count.using(player, kind, item, item, stay, lambda: got[0]):
+            got[0] += size
+
+    def test_what_is_watched_in_parts_keeps_its_tuner(self):
+        self.free = 1
+        for _ in range(3):
+            self.part()
+            self.later(STAYS - 1)
+            with self.assertRaises(NoTuner):   # nobody else gets it
+                self.count.begin("b", "movie", "9", "Film")
+        self.assertEqual((self.free, self.said), (0, ["9"]))
+        self.later(1)
+        self.assertEqual(self.free, 1)
+        self.part(size=100)   # again later: what it got before does not count
+        self.later(LINGER)
+        self.assertEqual(self.free, 1)
+
+    def test_what_was_only_looked_at_does_not(self):
+        for item, stay in (("1", LINGER), ("2", PIECES)):
+            self.part(item=item, size=WATCHED - 1, stay=stay)
+            self.later(stay)
+            self.assertEqual(self.free, 2)
+        for _ in range(2):   # given back in between, and watched all the same
+            self.part(item="7", size=WATCHED // 2)
+            self.later(LINGER + 1)
+        self.assertEqual(self.free, 1)
+        self.later(STAYS)
+        self.assertEqual(self.free, 2)
+        for _ in range(4):   # a look, live, and a look again
+            self.part(item="6", size=WATCHED // 2)
+            self.count.go_on("a")
+            self.later(LINGER)
+            self.assertEqual(self.free, 2)
+        for _ in range(4):   # small parts count together, as does what comes in pieces of HLS
+            self.part(item="8", size=WATCHED // 4, stay=PIECES)
+        self.later(STAYS - 1)
+        self.assertEqual(self.free, 1)
+        self.part(item="8", size=300)   # refused: no part of it
+        self.later(1)
+        self.assertEqual(self.free, 1)   # LINGER of that one
+        self.later(LINGER)
+        self.assertEqual(self.free, 2)
+
+    def test_going_on_to_something_else_ends_it(self):
+        self.part(kind="catch-up", item="71 2026-12-28:18-30")
+        self.later(LINGER)
+        self.count.go_on("b")
+        self.assertEqual(self.free, 1)
+        self.count.go_on("a")   # live
+        self.assertEqual(self.free, 2)
+        self.part(kind="episode", item="1")
+        self.later(LINGER)
+        self.part(kind="episode", item="2")
+        self.assertEqual(self.free, 1)
+        for end in (lambda: self.count.let_go("a"), lambda: self.count.leave("a", "episode", "2")):
+            self.part(kind="episode", item="2")
+            self.assertTrue(end())
+            self.assertEqual(self.free, 2)
+        old = self.count.start("a", "movie", "1", "One")   # closed only after the next one is opened
+        with self.count.using("a", "movie", "2", "Two"):
+            self.count.stop(old, watched=True)
+            self.later(LINGER)
+            self.assertEqual(self.free, 1)
 
     def test_two_players_are_two(self):
         with self.count.using("a", "movie", "9", "Film"), self.count.using("b", "movie", "9", "Film"):
