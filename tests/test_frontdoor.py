@@ -375,7 +375,7 @@ class RunningTests(unittest.TestCase):
         return next(p for p in psutil.Process(cls.main.program.pid).children() if str(cls.main.dir / "providers/second-one/XCstream.json") in p.cmdline())
 
     def setUp(self):
-        self.wait(lambda: self.tuners() == [] and not self.main.tuners(self.main), 40)
+        self.wait(lambda: self.tuners() == [] and not self.main.tuners(self.main), 90)   # one that was watched keeps its tuner for a minute
         for p in (self.two, self.main.provider):
             with p.lock:
                 p.asked.clear(), p.most.clear()
@@ -510,7 +510,7 @@ class RunningTests(unittest.TestCase):
         took = {}
         for port in (direct, self.port):
             for how in ("close", "half", "reset"):
-                self.wait(lambda: self.tuners() == [], 20)
+                self.wait(lambda: self.tuners() == [], 90)
                 with socket.create_connection(("127.0.0.1", port), 20) as c:
                     c.sendall(f"GET {path} HTTP/1.1\r\nHost: a\r\n\r\n".encode())
                     got = 0
