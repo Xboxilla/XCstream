@@ -140,6 +140,7 @@ class SetupApplication:
         self._guide_checks = {}
         self._guide_sizes = {}
         self._launch_requested = False
+        self.leaves = terminal_input is None  # after saving
         self.textbox = TextArea(height=1, multiline=False, wrap_lines=False,
             password=Condition(self.private_editor),
             read_only=Condition(lambda: self.busy or self.too_small()),
@@ -780,6 +781,21 @@ class SetupApplication:
             self.url_warning='Configuration saved. Connection URLs unavailable.'
         if not self.urls and not self.url_warning:
             self.url_warning='Connection URLs are unavailable in this environment.'
+        if self.leaves: self.app.create_background_task(self.leave())
+
+    async def leave(self, seconds=20):
+        """Nothing is left to do here, so it goes on by itself. Any other key stays."""
+        what='XCstream starts' if self.initial else 'Setup closes'
+        for left in range(seconds,0,-1):
+            if not self.leaves or self.screen.name!='Setup Complete': return
+            self.say(f'{what} by itself in {left} seconds. Press any other key to stay here.')
+            await asyncio.sleep(1)
+        if self.leaves and self.screen.name=='Setup Complete': self.start(self.activate())
+
+    def stay(self):
+        if self.leaves and self.screen.name=='Setup Complete':
+            self.leaves=False
+            self.say()
 
     def bindings(self):
         keys=KeyBindings()
@@ -787,10 +803,12 @@ class SetupApplication:
         editing=Condition(lambda:self.editor is not None and not self.busy and not self.too_small())
         @keys.add('up',filter=browsing)
         def up(_):
+            self.stay()
             count=len(self.entries())
             if count: self.screen.selected=(self.screen.selected-1)%count
         @keys.add('down',filter=browsing)
         def down(_):
+            self.stay()
             count=len(self.entries())
             if count: self.screen.selected=(self.screen.selected+1)%count
         @keys.add('enter',filter=browsing|editing)
@@ -801,6 +819,9 @@ class SetupApplication:
                 if self.initial and self.screen.guided: self.start(self.forward())
         @keys.add('escape',eager=True)
         def escape(_): self.back()
+        @keys.add('<any>',filter=Condition(lambda:self.leaves and self.screen.name=='Setup Complete'))
+        def stay(_): self.stay()
+        @keys.add('<sigint>')  # sent by a service manager; Ctrl+C is a key here
         @keys.add('c-c')
         def interrupt(_): self.app.exit(exception=KeyboardInterrupt())
         @keys.add('c-d',filter=browsing)

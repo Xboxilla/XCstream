@@ -29,7 +29,7 @@ A disabled Direct endpoint returns 404; invalid headers return 400. A full tuner
 
 - **M3U:** XCstream supplies a generated lineup. Use its `/watch/<encoded-id>` links on the streaming port, not the original provider URL or a guessed display name. [Native backups](FAILOVER.md) apply to lineup requests.
 - **HDHomeRun:** use manual tuner discovery at the streaming address where supported. This is emulation, not a physical device, an automatic guide match or a guarantee of discovery by every client.
-- **Direct:** the calling application chooses the source for each request. There is no requirement to import that application's lineup. Keep the response open for the entire recording. Two readers consume two tuner slots even for the same channel.
+- **Direct:** the calling application chooses the source for each request. There is no requirement to import that application's lineup. Keep the response open for the entire recording. The same source can be active only once: a second reader gets 409.
 
 ## Dispatcharr stream profile
 

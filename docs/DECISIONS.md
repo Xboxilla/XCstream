@@ -6,7 +6,7 @@ A provider reconnect is not a new DVR recording. Retain a session writer and rep
 
 ## 2. Use a bounded working ring
 
-An append-only segmented store can simplify retention of slow readers, but introduces reclamation, pressure and resource decisions across sessions. Moving unread bytes during wrap adds work on the delivery path. Neither alternative is the shipping store. Keep the bounded ring and treat the downstream recorder as the archive. Exhausted storage and arbitrarily slow readers are not lossless operating conditions.
+An append-only segmented store can simplify retention of slow readers, but introduces reclamation, pressure and resource decisions across sessions. Moving unread bytes during wrap adds work on the delivery path. Neither alternative is the shipping store. Keep the bounded ring and treat the downstream recorder as the archive. Before the ring starts over, the writer waits up to 2 seconds for the reader, so one that keeps up loses nothing. Exhausted storage and arbitrarily slow readers are not lossless operating conditions.
 
 ## 3. Prefer credible evidence over a single timer
 

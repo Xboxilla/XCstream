@@ -29,7 +29,7 @@ The left column uses JSON keys. A dash means no corresponding setting in the run
 
 | Key | Environment | Default and valid input |
 |---|---|---|
-| `server_host` | `XC_SERVER_HOST` | `0.0.0.0`; local bind address |
+| `server_host` | `XC_SERVER_HOST` | `0.0.0.0`; local bind address. `::` accepts IPv4 and IPv6 |
 | `m3u_host` | `XC_M3U_HOST` | Empty: automatic advertised host; use a reachable host, not a URL |
 | `proxy_port` | `XC_PROXY_PORT` | 5004; 1–65535 |
 | `dashboard_port` | `XC_DASHBOARD_PORT` | 5005; 1–65535, different from streaming |
@@ -56,7 +56,7 @@ Keep at least one interface enabled. M3U and HDHomeRun require a lineup; Direct 
 |---|---|---|
 | `ffmpeg_path`, `ffprobe_path` | `XC_FFMPEG_PATH`, `XC_FFPROBE_PATH` | Empty: automatic; specify both executable paths together |
 | `custom_slate_video` | — | Empty; readable video file for Custom Match |
-| `buffer_dir` | `XC_BUFFER_DIR` | Empty: `/private/tmp/xcstream_buffers`; choose a writable, dedicated directory for your OS |
+| `buffer_dir` | `XC_BUFFER_DIR` | Empty: `xcstream_buffers` in `/private/tmp` on a Mac, else in the system's temporary folder; choose a writable, dedicated directory for your OS |
 | `use_ramdisk` | `XC_USE_RAMDISK` | false; preference, not a guarantee |
 | `max_buffer_bytes` | `XC_MAX_BUFFER_MB` | 536870912 bytes; **environment in MiB**, default 512, minimum 16 |
 | `log_file` | `XC_LOG_FILE` | Empty: installation's `XCstream.log`; override file path |
@@ -84,8 +84,8 @@ Leave these values at their defaults unless diagnosing a specific condition. Che
 | `cornered_reprobe` | — | 60; ≥1, retry unknown codec identification |
 | `stream_map_timeout` | — | 15; ≥1 |
 | `ffprobe_min_bytes` | — | 500000 bytes; ≥1 |
-| `epg_poll_interval` | — | 120; ≥5 seconds (Setup displays minutes) |
-| `epg_parse_deadline` | `XC_EPG_PARSE_DEADLINE` | 30; ≥1, runtime XMLTV parsing |
+| `epg_poll_interval` | `XC_EPG_POLL_INTERVAL` | 120; ≥5 seconds (Setup displays minutes). At 120 a remote lineup or guide is downloaded once an hour, and sooner after a failure: after 2 minutes at first, then less often, up to 10 minutes, or 30 when the login was refused. Any other value is the time between downloads |
+| `epg_parse_deadline` | `XC_EPG_PARSE_DEADLINE` | 300; ≥1, runtime XMLTV parsing. A saved 30, the earlier default, counts as 300 |
 | `epg_stop_title_grace_secs` | — | 15; ≥0, stop message only |
 | `file_settle_secs` | `XC_SETTLE_SECS` | 3; ≥0 |
 | `file_settle_poll` | `XC_SETTLE_POLL` | 0.5; ≥0.05 |
