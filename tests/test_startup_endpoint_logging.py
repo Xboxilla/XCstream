@@ -32,7 +32,7 @@ class StartupEndpointLoggingTests(unittest.TestCase):
         output = io.StringIO(); sink = queue.Queue(); logger = Mock()
         g = self.m['log'].__globals__
         with patch.dict(g, CFG=cfg, LOG_QUEUE=sink, _state=None), redirect_stdout(output), redirect_stderr(output):
-            exec(self.code, dict(has_lineup=g["has_lineup"], has_guide=g["has_guide"], CFG=cfg, log=self.m['log'] if real_log else logger,
+            exec(self.code, dict(_links_lead_here=True, has_lineup=g["has_lineup"], has_guide=g["has_guide"], CFG=cfg, log=self.m['log'] if real_log else logger,
                                  get_public_host=lambda:'127.0.0.1'))
         return logger, sink, output.getvalue()
 

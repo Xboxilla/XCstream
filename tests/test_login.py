@@ -63,8 +63,9 @@ class Alone(unittest.TestCase):
         self.assertEqual(said(status="Active", exp_date=str(now + 86400 * 30 + 5), max_connections="3", active_cons="1")[0], ("Status", "Active"))
         self.assertRegex(said(exp_date=str(now + 86400 * 30 + 5))[0][1], r"^2027-\d\d-\d\d \(30 days left\)$")
         self.assertTrue(said(exp_date=now - 5)[0][1].endswith("(expired)"))
-        self.assertEqual(said(exp_date=None, max_connections=3, active_cons=None), [("Expires", "No date given"), ("Lines", "0 of 3 in use, says the provider")])
+        self.assertEqual(said(exp_date=None, max_connections=3, active_cons=None), [("Expires", "No date given"), ("Connections", "0 of 3 in use, says the provider")])
         self.assertEqual(login.account([])[0][0], "Account")
+        self.assertEqual(said(auth=0), [("Account", login.NO_ANSWER)])
 
     def test_the_page(self):
         import xcstream_main as m

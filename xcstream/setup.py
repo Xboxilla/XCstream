@@ -228,7 +228,7 @@ class Setting:
 # Explicit operator allowlist; KB/MB are binary units, stored in existing bytes.
 # Derived and retired fields deliberately have no editor.
 SECTIONS = {
-    'Tuners': ('Maximum simultaneous live sessions across all interfaces (1–64).', (
+    'Tuners': ('How many things can play at once from this provider: live, movies and catch-up. Use the number of connections it allows.', (
         Setting('available_tuners', 'Tuner Count', 'Configured tuner count shared across integrations (1–64).', minimum=1, maximum=64),)),
     'Buffering': ('Buffering helps absorb short stream interruptions.', (
         Setting('use_ramdisk', 'Prefer RAM', 'XCstream prefers RAM-backed storage when supported; disk fallback remains available.'),
@@ -383,6 +383,7 @@ class SetupSession:
         self.verify_source = verify_source
         self.verify_guide = verify_guide
         self.verification = {}
+        self.ours = {}   # of one of the other providers: the folders it was given, which nobody chose
 
     def field_edit(self, field, raw, config=None):
         trial = replace(config or self.candidate)
@@ -474,12 +475,13 @@ class SetupSession:
         return replace(self.candidate, custom_slate_video=path), duration
 
     def changed(self, keys):
-        return any(getattr(self.candidate, k) != getattr(self.defaults, k) for k in keys)
+        return any(getattr(self.candidate, k) not in (getattr(self.defaults, k), self.ours.get(k)) for k in keys)
 
     def summaries(self):
         c = self.candidate
         custom = lambda keys: 'Custom' if self.changed(keys) else 'Default'
-        network = custom(f.key for f in SECTIONS['Network'][1] if not coaxial.sets(c, f.key))
+        network = custom(f.key for f in SECTIONS['Network'][1] if not coaxial.sets(c, f.key) and f.key != 'player_password'
+                         and (not self.ours or c.own_ports or f.key == 'upstream_user_agent'))   # the others are not used then
         buffer = custom(f.key for f in SECTIONS['Buffering'][1])
         media = 'Custom' if c.ffmpeg_path or c.ffprobe_path else 'Default'
         slate = 'Custom' if c.custom_slate_video else 'Default'
@@ -514,9 +516,12 @@ def terminal_setup(config, path: Path, validate, *, input_fn=input, output=print
                    qualify_tools=None, qualify_tool=None, qualify_pair=None,
                    endpoint_host=None, endpoint_urls=None, version=__version__,
                    media_origin=None, verify_source=None, verify_guide=None,
-                   terminal_input=None, terminal_output=None, others=None, provider='', fresh=None, outcome=None):
+                   terminal_input=None, terminal_output=None, others=None, provider='', fresh=None, outcome=None,
+                   entry=None, at=None, unread=''):
     """`others`: a dict when more providers can be added here. It has the one to open next, or stays empty.
     `fresh`: the saved settings, when Initial Setup is done again. `outcome` is told whether it was saved.
+    `entry`: what Setup of one of the other providers has to know about its place in the list. `at`: opens the list of
+    providers, after one of them was open. `unread`: why the settings file cannot be used; it is kept beside the new one.
     `provider`: the name of the one this is for, if it is not the first. Full-screen Setup only. Import its dependency lazily, never on headless startup."""
     if terminal_input is None and (not sys.stdin.isatty() or not sys.stdout.isatty()
                                    or os.environ.get('TERM') == 'dumb'):
@@ -532,14 +537,15 @@ def terminal_setup(config, path: Path, validate, *, input_fn=input, output=print
         verify_source=verify_source, verify_guide=verify_guide)
     ui = SetupApplication(session, first_run=first_run, version=version,
         endpoint_urls=endpoint_urls, restart_notice=restart_notice,
-        terminal_input=terminal_input, terminal_output=terminal_output, others=others is not None, provider=provider, fresh=fresh)
+        terminal_input=terminal_input, terminal_output=terminal_output, others=others is not None, provider=provider, fresh=fresh,
+        entry=entry, at=at, unread=unread)
     result = ui.run()
-    if outcome is not None: outcome['saved'] = ui.saved
+    if outcome is not None: outcome.update(saved=ui.saved, removed=ui.removed)
     if ui.again:
         others['again'] = True
         return result
     if ui.other:
-        others.update(ui.other)
+        others.update(ui.other, added=ui.added)
         return result
     if ui.saved:
         output('✓ Configuration saved')
@@ -547,6 +553,6 @@ def terminal_setup(config, path: Path, validate, *, input_fn=input, output=print
         for label, url in ui.urls: output(f'{label}: {url}')
         if ui.url_warning: output(ui.url_warning)
         if first_run and fresh is None and result is None: output('Configuration saved. XCstream not started.')
-    elif result is None and fresh is None:
-        output('Setup closed. Nothing was saved.')
+    elif result is None and fresh is None and not provider:
+        output('Setup closed.' + ('' if at and at.get('saved') else ' Nothing was saved.'))
     return result

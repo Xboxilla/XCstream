@@ -217,6 +217,14 @@ class DoorTests(unittest.TestCase):
         self.assertEqual(names("a", "b-2"), ["a", "b-2"])
         self.assertEqual(names("xcstream", "xcstream-tv"), ["xcstream-tv-tv", "xcstream-tv"])   # that is the first one's, in its playlist
 
+    def test_chosen_names_lead_to_the_same_provider_and_never_to_another(self):
+        specs = [dict(name="A", folder="a", user="tv"), dict(name="B", folder="b", user="a"), dict(name="C", folder="c", user="tv"), dict(name="D", folder="d", user="xcstream")]
+        self.assertEqual(frontdoor.user_names(specs), ["tv", "b", "c", "d"])   # one of another provider does not count
+        door = frontdoor.FrontDoor(specs, "ABCD", (1, 2), lambda: "h")
+        self.assertEqual(door.providers, {"a": ("a", "A"), "tv": ("tv", "A"), "b": ("b", "B"), "c": ("c", "C"), "d": ("d", "D")})
+        first = lambda user: frontdoor.first_user(SimpleNamespace(provider_name="One", player_user=user), specs)
+        self.assertEqual([first(u) for u in ("", "mine", "tv", "a")], ["one", "mine", "one", "one"])
+
     def test_who_has_ports_of_its_own(self):
         for settings, then in (({}, False), (dict(proxy_port=7), True), (dict(dashboard_port=7), True), (dict(proxy_port=7, own_ports=False), False), (dict(own_ports=True), True), (dict(own_ports="no", proxy_port=1), False)):
             self.assertEqual(frontdoor.own(settings), then)
@@ -238,7 +246,7 @@ class DoorTests(unittest.TestCase):
             self.assertEqual([row[0] for row in frontdoor.network_rows(current)], ["Own Ports", "Upstream User-Agent", "Player Password"])
             current.own_ports = True
             self.assertEqual([row[0] for row in frontdoor.network_rows(current)][:5], ["Own Ports", "Bind Address", "Advertised Host", "Streaming Port", "Dashboard Port"])
-            self.assertIn(("Dashboard", "http://tv.test:5007/dashboard"), urls(current))
+            self.assertIn(("Dashboard, own port", "http://tv.test:5007/dashboard"), urls(current))
             with patch.object(m, "_validate_setup_config"):
                 current.proxy_port = 5004
                 self.assertRaises(ValueError, validate, current)

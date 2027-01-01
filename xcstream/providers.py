@@ -62,10 +62,24 @@ def slug(name):
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30]
 
 
-def new_folder(name, config_path, specs, fresh=False):
-    """A folder that no provider has or had, so that an old one's settings never come back by accident."""
+def chosen_user(path):
+    """The user name for players that was chosen for a provider, or "". Each has it in its own settings file."""
+    try:
+        return str(json.loads(Path(path).read_text(encoding="utf-8-sig")).get("player_user") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def with_users(config_path, specs):
+    """The list with the `user` of each, as frontdoor.py wants it. It is not saved like that."""
+    return [dict(p, user=chosen_user(settings(config_path, p["folder"]))) for p in specs]
+
+
+def new_folder(name, config_path, specs, fresh=False, taken=()):
+    """A folder that no provider has or had, so that an old one's settings never come back by accident. It is a
+    user name too, so it is none of those that were chosen."""
     base = slug(name) or "provider"
-    used, n, folder = {p["folder"] for p in specs}, 1, base
+    used, n, folder = {*taken, *(p["folder"] for p in specs), *(p["user"] for p in with_users(config_path, specs))}, 1, base
     while folder in used or not fresh and home(config_path, folder).exists():
         n += 1
         folder = f"{base}-{n}"

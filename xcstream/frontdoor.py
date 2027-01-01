@@ -47,8 +47,12 @@ HERE = "127.0.0.1", "::1"
 
 
 # ---------------------------------------------------------------- names and ports
-def user_names(specs):
-    """The user name of each provider in the list of the settings file. It is the name of its folder."""
+# What somebody can choose, and words that begin an address.
+USER, WORDS = re.compile(r"[a-z0-9_-]{2,30}"), {"live", "movie", "series", "timeshift", "watch", "piece", "direct"}
+
+
+def automatic_names(specs):
+    """The user name that each provider in the list always has: the name of its folder. It counts beside a chosen one."""
     names = []
     for spec in specs:
         name = spec["folder"]
@@ -58,12 +62,49 @@ def user_names(specs):
     return names
 
 
-def first_user(cfg):
+def user_names(specs):
+    """The one that is shown: what was chosen (see providers.with_users), unless that is another one's."""
+    names, always = [], automatic_names(specs)
+    for i, spec in enumerate(specs):
+        user = str(spec.get("user") or "")
+        taken = {FIRST, *names, *always[:i], *always[i + 1:]}
+        names.append(user if re.fullmatch(r"[a-z0-9_-]{1,40}", user) and user not in taken else always[i])
+    return names
+
+
+def first_user(cfg, specs=None):
     """That of the first provider. Every name that is not another one's leads to it, so an old one still does."""
     from xcstream import providers
-    name, others = providers.slug(getattr(cfg, "provider_name", "")) or FIRST, user_names(getattr(cfg, "providers", []))
+    specs = getattr(cfg, "providers", []) if specs is None else specs
+    name, others = providers.slug(getattr(cfg, "provider_name", "")) or FIRST, {*automatic_names(specs), *user_names(specs)}
+    chosen = getattr(cfg, "player_user", "")
+    if re.fullmatch(r"[a-z0-9_-]{1,40}", chosen) and chosen not in others:
+        return chosen
     while name in others:
         name += "-1"
+    return name
+
+
+def typed_user(text, main, specs, folder=""):
+    """What somebody chose in Setup, "" for the automatic one. `folder`: of the provider, "" for the first.
+    `main` has the settings of the first, and `specs` what was chosen for the others."""
+    name = text.strip().lower()
+    if name == "-":
+        return ""
+    if not USER.fullmatch(name):
+        raise ValueError("Use 2 to 30 letters and numbers, - or _, without spaces.")
+    taken = set()
+    for spec, always, user in zip(specs, automatic_names(specs), user_names(specs)):
+        if spec["folder"] != folder:
+            taken |= {always, user}
+        elif name == always:
+            return ""
+    if folder:
+        taken |= {FIRST, first_user(main, specs), first_user(SimpleNamespace(provider_name=main.provider_name), specs)}
+    if name in taken:
+        raise ValueError("Another provider has this user name.")
+    if name in WORDS:
+        raise ValueError("This word has another meaning in a link. Choose another one.")
     return name
 
 
@@ -112,7 +153,7 @@ class FrontDoor:
     that players know, and `host()` is the name of this computer for them."""
 
     def __init__(self, specs, processes, ports, host):
-        self.providers = {name: (name, p) for name, p in zip(user_names(specs), processes)}
+        self.providers = {name: (name, p) for names in (automatic_names(specs), user_names(specs)) for name, p in zip(names, processes)}
         self.ports, self.host = ports, host
 
     def open(self, server):
@@ -334,7 +375,7 @@ def playlist_for(h, data, word=""):
 # ---------------------------------------------------------------- in Setup
 NEEDS_PORTS = "HDHomeRun and Direct need ports of this provider's own. Turn on Own Ports in Network."
 NETWORK = {False: "It uses the ports of the first provider, and its user name leads to it.",
-           True: "It has open ports of its own. It can be reached at those of the first provider too, by its user name."}
+           True: "It has open ports of its own. It can be reached at those of the first provider too, by its user name. Press I while XCstream runs to see its links."}
 
 
 def network_rows(cfg):

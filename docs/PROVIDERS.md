@@ -4,11 +4,11 @@ One XCstream can run up to 20 providers. Each has its own login or M3U, guide, t
 
 ## Add one
 
-Run `XCstream --setup`, open **Providers**, then **Add Provider**, and enter a name. Its own Setup opens. Choose its source, guide and tuners there. **Network** shows its user name and its links. Changes apply at the next start.
+Run `XCstream --setup`, open **Providers**, then **Add Provider**, and enter a name. Its page opens. Choose its source, guide and tuners there, and press S to save. Every provider has such a page in **Providers**, the first too. Changes apply at the next start.
 
 With [Coaxial](COAXIAL.md) as the source of the first, all providers it has are added at once.
 
-**Remove** takes a provider off the list when you save. Its folder with its settings and login stays, so delete that yourself if you do not want to keep it.
+**Remove** on that page takes a provider off the list when you save. Its folder with its settings and login stays, so delete that yourself if you do not want to keep it.
 
 ## In your player
 
@@ -23,7 +23,7 @@ All providers are at the two ports of the first one. The user name says which on
 | Guide | `http://HOST:5005/epg.xml` | `http://HOST:5005/p/second-one/epg.xml?password=PASSWORD` |
 | Dashboard | `http://HOST:5005/dashboard` | `http://HOST:5005/p/second-one/dashboard` |
 
-The user name is the name of the provider's folder, and stays when you rename the provider. Capital letters do not matter. `/get.php?username=second-one&password=PASSWORD&type=m3u_plus` works too. Change a password in the provider's Setup: **Network**, **Player Password**. `any` accepts every password. If a provider is not running, its players get the answer 503, never another provider's channels.
+The user name is the name of the provider's folder, and stays when you rename the provider. You can choose another one on the provider's page (`player_user` in its settings file), and the automatic one goes on working beside it. Capital letters do not matter. `/get.php?username=second-one&password=PASSWORD&type=m3u_plus` works too. Change a password on the provider's page: **Password**. `any` accepts every password. If a provider is not running, its players get the answer 503, never another provider's channels.
 
 ## Ports of its own
 

@@ -337,7 +337,7 @@ class SetupTests(Fixture, unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(any(line.startswith(f"{down + 1}  P{down + 1}") for line in lines), lines)
                 self.assertLessEqual(4 + len("".join(t for _, t in ui.body()).splitlines()) + ui.status_height() + ui.footer_height(), 24)
             ui = await self.keys("6", *["\x1b[B"] * 14, "\r")
-            self.assertEqual((ui.screen.name, self.rows(ui)["Name"]), ("Provider", "P15"))
+            self.assertEqual(ui.other["name"], "P15")
             self.page.says["providers"].append(dict(self.page.says["providers"][1], name="P21", port=20021))
             ui = await self.keys("1", "4", "4", "\r", "\r")
             self.assertEqual(len(self.session.candidate.providers), 19)

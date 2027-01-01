@@ -211,10 +211,10 @@ def number(value):
     raise ValueError(ODD)
 
 
-def at_start(cfg, taken=(), password=""):
+def at_start(cfg, taken=(), password="", first=False):
     """(its answer, which provider this is, what has changed in the settings, [(level, what to say in the log)]),
     before the first lineup. `taken`: the names that other providers of this XCstream have there.
-    `password`: of players, if it comes from the environment.
+    `password`: of players, if it comes from the environment. `first`: this is the first provider.
     Without an answer, what was known stays in use. Without a provider, it has been removed in Coaxial.
     ValueError when it does not answer and nothing is known from before."""
     where = address(cfg.coaxial)
@@ -240,7 +240,8 @@ def at_start(cfg, taken=(), password=""):
         time.sleep(3)
     p = answer.find(cfg.coaxial_provider, port, taken)
     if p is None and known:
-        return answer, None, {}, [("WARN", f"{cfg.coaxial_provider}: {GONE}. Remove it in Setup, or choose another source for it.")]
+        return answer, None, {}, [("WARN", f"{cfg.coaxial_provider}: {GONE}. " + (
+            "Choose another source for it in Setup, Integration, Source." if first else "Remove it in Setup, or choose another source for it."))]
     p = p or answer.providers[0]
     changes, said = {k: v for k, v in answer.fields(p, password).items() if getattr(cfg, k) != v}, []
     if known and changes.keys() - {"coaxial"}:

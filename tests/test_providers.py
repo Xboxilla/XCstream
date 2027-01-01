@@ -144,6 +144,38 @@ class ListTests(unittest.TestCase):
                 m._load_launch_config(argparse.Namespace(config=str(path), headless=False, setup=True), interactive=True)
             self.assertEqual(opened.call_count, 3)
 
+    def test_one_that_was_just_added_and_not_saved_is_dropped(self):
+        import xcstream_main as m
+        for before in (False, True):
+            with tempfile.TemporaryDirectory() as d:
+                main = Path(d) / "XCstream.json"
+                main.write_text(json.dumps(dict(providers=[dict(name="Two", folder="two"), dict(name="Three", folder="three")])))
+                with patch.object(m, "terminal_setup"):
+                    at = m._setup_other_provider(main, "Two", "two", {}, added=not before)
+                self.assertEqual([p["name"] for p in json.loads(main.read_text())["providers"]], ["Two", "Three"] if before else ["Three"])
+                self.assertEqual((at["message"], (main.parent / "providers").exists()), ("", True) if before else ("Two was not added.", False))
+
+    def test_a_damaged_file_is_named_and_kept(self):
+        import argparse
+        import xcstream_main as m
+        from prompt_toolkit.input import DummyInput
+        from xcstream.setup import SetupSession
+        for text, setup in (("{,", True), ("{,", False), (json.dumps(dict(proxy_port="many")), False)):
+            with tempfile.TemporaryDirectory() as d, patch.object(m, "terminal_setup", side_effect=KeyboardInterrupt) as opened:
+                path = Path(d) / "XCstream.json"
+                path.write_text(text)
+                self.assertRaises(KeyboardInterrupt, m._load_launch_config, argparse.Namespace(config=str(path), headless=False, setup=setup), interactive=True)
+                said = opened.call_args.kwargs["unread"]
+                self.assertEqual(said, f"XCstream.json cannot be read. Saving here replaces it. {'Q' if setup else 'Ctrl+C'} leaves it as it is.")
+                session = SetupSession(Config(), path, lambda c: None)
+                ui = SetupApplication(session, first_run=True, unread=said, terminal_input=DummyInput(), terminal_output=SizedOutput())
+                ui.back()
+                self.assertEqual((ui.message, path.read_text()), (said, text))
+                ui.commit(session.candidate)
+                kept, = Path(d).glob("XCstream.json.bak-*")
+                self.assertEqual((kept.read_text(), json.loads(path.read_text())["proxy_port"]), (text, 5004))
+                ui.worker.shutdown(wait=False)
+
     def test_one_with_a_wrong_value_keeps_its_ports(self):
         import xcstream_main as m
         with tempfile.TemporaryDirectory() as d, patch.object(m, "terminal_setup") as opened:
@@ -175,9 +207,9 @@ class ListTests(unittest.TestCase):
 
 
 class SetupTests(Fixture, unittest.IsolatedAsyncioTestCase):
-    async def keys(self, *keys, others=True):
+    async def keys(self, *keys, others=True, **more):
         with create_pipe_input() as pipe:
-            ui = SetupApplication(self.session, terminal_input=pipe, terminal_output=SizedOutput(), others=others)
+            ui = SetupApplication(self.session, terminal_input=pipe, terminal_output=SizedOutput(), others=others, **more)
             run = asyncio.create_task(ui.app.run_async())
             await asyncio.sleep(0.3)
             for key in keys:
@@ -199,15 +231,82 @@ class SetupTests(Fixture, unittest.IsolatedAsyncioTestCase):
         saved = json.loads(self.path.read_text())
         self.assertEqual(saved["providers"], [ui.other])
         self.session.original = self.session.candidate
-        ui = await self.keys("6", "1", "Main\r", "2", "1", "Other\r")
-        self.assertEqual((self.session.candidate.provider_name, self.session.candidate.providers), ("Main", [dict(name="Other", folder="second")]))
+        ui = await self.keys("6", "1", "1", "Main\r")
+        self.assertEqual((ui.screen.name, self.session.candidate.provider_name), ("Provider", "Main"))
         ui = await self.keys("6", "3", "Third\r")
         self.assertIsNone(ui.other)   # there are other changes, so it asks first
         ui = await self.keys("6", "3", "main\r")
         self.assertIsNone(ui.other)   # the name is taken
-        ui = await self.keys("6", "2", "3")
-        self.assertEqual(self.session.candidate.providers, [])
-        self.assertEqual(json.loads(self.path.read_text())["providers"], saved["providers"])   # not before it is saved
+
+    def other(self, added=False):
+        """Setup of a second provider, whose name was typed a moment ago or longer ago."""
+        self.main = self.root / "XCstream.json"
+        Config(provider_name="One", providers=[dict(name="Two", folder="two")]).write_to(self.main)
+        self.session.path = self.path = providers.settings(self.main, "two")
+        self.entry = dict(main=Config.load(str(self.main)), main_path=self.main, folder="two", added=added)
+        return dict(others=False, provider="Two", entry=self.entry)
+
+    async def test_every_provider_has_the_same_page(self):
+        names = ["Name", "Source", "Guide", "Tuners", "User name", "Password", "Advanced"]
+        ui = await self.keys("6", "1")
+        self.assertEqual([row[0] for row in ui.entries()], names)
+        ui = await self.keys("6", "1", "2", "2", str(self.m3u) + "\r")
+        self.assertEqual(ui.screen.name, "Provider")   # back on it
+        ui = await self.keys("6", "1", "3", "3")
+        self.assertEqual((ui.screen.name, ui.message), ("Provider", "Guide: None"))
+        ui = await self.keys("6", "1", "7")
+        self.assertEqual((ui.screen.name, ui.message), ("Setup", "These are the settings of Provider 1."))
+        more = self.other()
+        ui = await self.keys(**more)
+        self.assertEqual([row[0] for row in ui.entries()], [*names, "Remove"])
+        for keys in (("7", "\x1b"), ("2", "\x1b"), ("4", "3\r")):
+            self.assertEqual((await self.keys(*keys, **more)).screen.name, "Provider")
+        before = self.main.read_bytes()
+        ui = await self.keys("1", "Other\r", "5", "Second_One\r", "6", "abc123\r", **more)
+        self.assertEqual([row[1] for row in ui.entries()][4:6], ["second_one", "abc123"])
+        self.assertEqual((self.main.read_bytes(), self.path.exists()), (before, False))   # not before it is saved
+        ui = await self.keys("1", "Other\r", "s", "\r", **more)
+        self.assertTrue(ui.saved)
+        self.assertEqual(json.loads(self.main.read_text())["providers"], [dict(name="Other", folder="two")])
+        saved = json.loads(self.path.read_text())
+        self.assertEqual((saved["player_user"], saved["player_password"]), ("second_one", "abc123"))
+        self.assertTrue((await self.keys("8", **more)).removed)
+
+    async def test_user_names_that_are_taken(self):
+        from xcstream import frontdoor
+        more = self.other()
+        for bad in ("one", "xcstream", "a", "live", "a b", "x" * 31):
+            ui = await self.keys("5", bad + "\r", **more)
+            self.assertEqual((ui.warning, self.session.candidate.player_user), (True, ""), bad)
+        await self.keys("5", "tv\r", "5", "-\r", **more)
+        self.assertEqual(self.session.candidate.player_user, "")
+        for bad in ("two", "tv"):   # the first cannot have either name of the second
+            self.assertRaises(ValueError, frontdoor.typed_user, bad, self.entry["main"], [dict(name="Two", folder="two", user="tv")])
+        self.assertEqual(providers.new_folder("TV", self.main, [], taken=("tv",)), "tv-2")
+
+    async def test_password_and_links_of_one_that_is_not_saved(self):
+        ui = await self.keys("7", "4", **self.other(True), endpoint_urls=lambda c: [("M3U", "http://h")])
+        text = "".join(t for _, t in ui.body())
+        self.assertIn("Password: made when you save", text)
+        self.assertNotIn("http://h", text)
+
+    async def test_leaving_one_that_was_just_added(self):
+        for key in ("\x1b", "q"):
+            ui = await self.keys(**self.other(True))
+            self.assertIn("Q Cancel", ui.footer_parts())
+            with patch.object(SetupApplication, "request_quit", autospec=True, side_effect=SetupApplication.request_quit) as left:
+                ui = await self.keys(key, **self.other(True))
+            self.assertEqual((left.call_count, ui.screen.name, ui.saved), (1, "Provider", False))   # at once, without a question
+
+    async def test_folders_it_was_given_are_not_custom(self):
+        self.session.path = self.root / "providers/two/XCstream.json"
+        where = self.session.path.parent
+        self.session.candidate = Config(buffer_dir=str(where / "buffer"), log_file=str(where / "XCstream.log"), player_password="abc1234", proxy_port=5006, dashboard_port=5007)
+        await self.keys(others=False, provider="Two")
+        said = self.session.summaries()
+        self.assertEqual((said["Network"], said["Advanced"]), ("Default", "Default"))
+        self.session.candidate.log_file = "/other"
+        self.assertEqual(self.session.summaries()["Advanced"], "Custom")
 
     async def test_only_the_first_has_others(self):
         ui = await self.keys(others=False)

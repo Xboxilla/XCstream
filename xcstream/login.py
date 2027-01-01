@@ -18,6 +18,7 @@ FORM = re.compile(r"[A-Za-z0-9]{4,64}")
 LENGTH = 7
 ANY = "any"
 HELP = "What players sign in with. Letters and numbers; any accepts every password; - makes a new one."
+NO_ANSWER = "The provider did not answer or refused the login. Check Source in Setup."
 USER = "xcstream"   # in place of a password when any counts
 
 
@@ -57,6 +58,8 @@ def account(said, now=None):
     user = said.get("user_info") if isinstance(said, dict) else None
     if not isinstance(user, dict):
         return [("Account", "The provider gave no details")]
+    if str(user.get("auth", 1)) in ("0", "False"):
+        return [("Account", NO_ANSWER)]
     rows = [("Status", str(user["status"]))] if user.get("status") else []
     until = str(user.get("exp_date") or "")
     if until.isdigit() and int(until):
@@ -69,7 +72,7 @@ def account(said, now=None):
     else:
         rows.append(("Expires", until or "No date given"))
     if user.get("max_connections") not in (None, ""):
-        rows.append(("Lines", f"{user.get('active_cons') or 0} of {user['max_connections']} in use, says the provider"))
+        rows.append(("Connections", f"{user.get('active_cons') or 0} of {user['max_connections']} in use, says the provider"))
     return rows
 
 
