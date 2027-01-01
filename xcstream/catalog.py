@@ -186,6 +186,9 @@ class Source:
 
     show = hide
 
+    def length(self, kind, item):
+        return 0
+
     def title(self, kind, item):
         """"" when it is not known. It can mean asking the provider or reading a guide, so do this
         beside the video, never before it. Each is looked up once, and one at a time.
@@ -239,6 +242,14 @@ class Source:
         return title
 
 
+def seconds_in(info):
+    """The length in what a provider says about a movie or an episode: a number, or a text such as 01:40:00."""
+    info = info if isinstance(info, dict) else {}
+    m = re.match(r"(\d+):(\d\d):(\d\d)$", str(info.get("duration") or "").strip())
+    n = whole(info.get("duration_secs")) or (int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]) if m else 0)
+    return n if 30 <= n < 86400 else 0
+
+
 class Xtream(Source):
     """A provider with an Xtream login. It answers for itself."""
 
@@ -249,11 +260,13 @@ class Xtream(Source):
         self.server = server if "://" in server else "http://" + server   # people leave that out
         self.made = None   # see patterns()
         self.lock, self.episodes, self.movies, self.zone = threading.Lock(), {}, {}, None   # number -> name
+        self.lengths = {}   # "movie 9" or "episode 9" -> seconds
         try:
             with open(file or "") as f:
                 d = json.load(f)
             if d["of"] == self.server:
                 self.episodes, self.movies = dict(d["names"]), dict(d["movies"])   # the numbers are the provider's own
+                self.lengths = dict(d.get("lengths") or {})
         except (OSError, ValueError, KeyError, TypeError):
             pass
 
@@ -370,6 +383,7 @@ class Xtream(Source):
             title, number = str(e.get("title") or "").strip(), f"S{whole(e.get('season')):02}E{whole(e.get('episode_num')):02}"
             # Many providers write "Show - S01E02 - Title" there, others only the title.
             self.episodes[str(e["id"])] = title if number in title else " - ".join(x for x in (show, number, title) if x)
+            self.lengths[f"episode {e['id']}"] = seconds_in(e.get("info"))
         self.keep()
 
     def keep(self):
@@ -377,7 +391,8 @@ class Xtream(Source):
             try:
                 with self.lock:
                     with open(self.file + ".new", "w") as f:
-                        json.dump({"of": self.server, "names": dict(self.episodes), "movies": dict(self.movies)}, f)
+                        json.dump({"of": self.server, "names": dict(self.episodes), "movies": dict(self.movies),
+                                   "lengths": {k: n for k, n in dict(self.lengths).items() if n}}, f)
                     os.replace(self.file + ".new", self.file)
             except OSError:
                 pass   # they are only names
@@ -386,9 +401,25 @@ class Xtream(Source):
         if kind == "movie" and item in self.movies:
             return self.movies[item]
         if kind == "movie":   # the player has its list from before: one short request
-            d = json.loads(read(self.api({"action": "get_vod_info", "vod_id": item})))
+            d = self.about(item)
             return (d.get("movie_data") or {}).get("name") or (d.get("info") or {}).get("name") or ""
         return self.episodes.get(item, "")
+
+    def about(self, movie):
+        d = json.loads(read(self.api({"action": "get_vod_info", "vod_id": movie})))
+        self.lengths[f"movie {movie}"] = seconds_in(d.get("info"))
+        return d
+
+    def length(self, kind, item):
+        """In seconds, 0 when it is not known. A movie is asked for once. Call it after title()."""
+        key = f"{kind} {item}"
+        with self.looking:
+            ask = kind == "movie" and key not in self.lengths
+            if ask:
+                self.lengths[key] = 0   # not again for each part that a player asks for
+        if ask:
+            self.about(item)
+        return self.lengths.get(key, 0)
 
     def catch_up(self, item):
         if not self.zone:   # players ask in the provider's own time
