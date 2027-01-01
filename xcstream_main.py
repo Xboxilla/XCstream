@@ -12423,6 +12423,6 @@ if __name__ == "__main__":
         log(f"M3U       → http://{m3u_host}:{CFG.dashboard_port}/playlist.m3u", "NOTE", hud_silent=True, xcstream_owned_endpoint=True)
     if has_guide(CFG):
         log(f"EPG XML   → http://{m3u_host}:{CFG.dashboard_port}/epg.xml", "NOTE", hud_silent=True, xcstream_owned_endpoint=True)
-    while not APP.wait(3600.0):
+    while not APP.wait(2.0):   # not for hours: a signal that comes just before this sleeps is only seen after it
         pass
     ironclad_exit(_PENDING_SIGNAL_EXIT or None)
