@@ -534,8 +534,10 @@ class Whole(Base):
             time.sleep(.02)
         self.assertEqual((len(sending), self.active()), (0, 1))
         part(0, 1)
-        self.here.RequestHandlerClass.count.let_go("127.0.0.1")
-        time.sleep(.3)
+        until = time.time() + 1   # the request can still be ending, and is not let go of before that. Less than KEPT
+        while (sending or self.active()) and time.time() < until:
+            self.here.RequestHandlerClass.count.let_go("127.0.0.1")
+            time.sleep(.05)
         self.assertEqual((len(sending), self.active()), (0, 0))   # closed when the tuner is given back
 
     def file_server(self, data, pace=0, most=None):
