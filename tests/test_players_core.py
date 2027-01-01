@@ -946,17 +946,54 @@ class Counting(unittest.TestCase):
             for k in range(4):
                 self.later(2)
                 part(1_131_445 + k * 33_550_336, 33_554_432)
-            self.assertAlmostEqual(p.part(), .142, 2)
+            self.assertLess(p.part(), .01)   # where it plays, not the 14% that it has
             self.later(95)
             self.assertEqual((self.free, self.said), (0, ["Show"]))
             with self.assertRaises(NoTuner):
                 self.part("b")
+            self.assertAlmostEqual(p.part() * 1800, 103, delta=8)
             part(135_332_789, 33_554_432)
+            self.assertAlmostEqual(p.part() * 1800, 103, delta=8)
             self.assertEqual(self.said, ["Show"])   # never given back
             part(700_000_000, 1_000_000)   # a skip: what it had is thrown away
             self.assertLess(p.ahead(), 3)
             self.later(STAYS + 3)
             self.assertEqual(self.free, 1)
+
+    def test_who_left_keeps_nothing_for_long(self):
+        from xcstream.players import Playing
+        self.free = 1
+        with patch("xcstream.players.time.monotonic", lambda: self.now):
+            p = Playing("a", "movie", "9")
+            p.lasts(6000)
+            with self.count.using("a", "movie", "9", "Film", sent=lambda: p.sent, ahead=p.ahead):
+                p.header("Content-Range", "bytes 0-1999999999/2000000000")
+                p.wrote(200_000_000)   # ten minutes of it
+            self.later(118)
+            self.assertEqual(self.free, 0)
+            self.later(4)
+            self.assertEqual(self.free, 1)
+
+    def test_where_a_movie_plays(self):
+        """Its length is learned a moment after the start. Without it there is no number, rather than a wrong one."""
+        from xcstream.catalog import seconds_in
+        from xcstream.players import Playing
+        with patch("xcstream.players.time.monotonic", lambda: self.now):
+            p = Playing("a", "movie", "9")
+            p.header("Content-Range", "bytes 0-1999999999/2000000000")
+            p.wrote(200_000_000)
+            self.assertIsNone(p.part())
+            p.lasts(6000)
+            self.assertAlmostEqual(p.part(), 0, 2)
+            self.now += 300
+            self.assertAlmostEqual(p.part(), .05, 2)
+            self.now += 3000   # paused, or it is gone: never further than what it got
+            self.assertAlmostEqual(p.part(), .1, 3)
+            p.header("Content-Range", "bytes 1000000000-1999999999/2000000000")
+            p.wrote(20_000_000)
+            self.assertAlmostEqual(p.part(), .5, 2)
+        said = [dict(duration_secs=6000), dict(duration_secs="5400"), dict(duration="01:40:00"), dict(duration="1 h"), dict(duration_secs=3), [], None]
+        self.assertEqual([seconds_in(x) for x in said], [6000, 5400, 6000, 0, 0, 0, 0])
 
     def test_what_is_watched_in_parts_keeps_its_tuner(self):
         self.free = 1

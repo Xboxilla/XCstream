@@ -68,7 +68,7 @@ class Playing:
     WINDOW = 5   # seconds the speed is taken over
     NEAR = 4 << 20   # bytes. Parts overlap a little. The end of a file that is only looked at is smaller than this
     USUAL = 1_000_000   # bytes a second of video, when nothing says how long it is. Players ask again long before they have none
-    MOST = 240       # seconds. No player is taken to have more in its memory
+    MOST = 60        # seconds of it that count for keeping the tuner. Measured: 31 between two parts as a rule, 95 once, and STAYS comes on top
 
     def __init__(self, player, kind, item):
         self.player, self.kind, self.item, self.title, self.show, self.channel, self.aired = player, kind, item, item, "", "", ""
@@ -97,6 +97,8 @@ class Playing:
                 if not self.looks:
                     if abs(begin - self.at) > self.NEAR:   # a skip: what it had is thrown away
                         self.ends = 0
+                    elif begin < self.at:   # what was still on its way when it hung up comes again
+                        self.ends -= (self.at - begin) / self.rate()
                     self.at = begin
         elif name == "Content-Type" and "mpegurl" in value.lower():   # a list, and the length is that of the list
             self.pieces, self.size = True, 0
@@ -109,11 +111,22 @@ class Playing:
             self.sent += n
             if not self.looks:
                 self.at += n
-                self.ends = max(now, self.ends) + n / (self.size / self.seconds if self.size and self.seconds else self.USUAL)
+                self.ends = max(now, self.ends) + n / self.rate()
             if not self.times or now - self.times[-1][0] > 0.25:
                 self.times.append((now, self.sent - n))
             while self.times and now - self.times[0][0] > self.WINDOW:
                 self.times.popleft()
+
+    def rate(self):
+        """Bytes of a second of video."""
+        return self.size / self.seconds if self.size and self.seconds else self.USUAL
+
+    def lasts(self, seconds):
+        """Its length, which for a movie is learned while it plays already."""
+        with self.lock:
+            now, rate, self.seconds = time.monotonic(), self.rate(), seconds
+            if self.ends > now:
+                self.ends = now + (self.ends - now) * rate / self.rate()
 
     def ahead(self):
         """Seconds of video that the player has and did not play yet. It asks for no more until then."""
@@ -127,8 +140,11 @@ class Playing:
             return (self.sent - old[1]) / max(1, now - old[0]) if old else 0
 
     def part(self):
-        """0 to 1, by the place in the file. None when it is not known, as with HLS."""
-        return min(1, self.at / self.size) if self.size else None
+        """0 to 1: where the player is in it, which is what it got without what it did not play yet. Nobody
+        tells when it is paused, so then this goes on to what it got. None when the length is not known, as with HLS."""
+        if not self.size or not self.seconds:
+            return None
+        return min(1, max(0, self.at / self.size - max(0, self.ends - time.monotonic()) / self.seconds))
 
 
 class Name(str):
@@ -581,7 +597,8 @@ class Players:
         playing = self.playing.get(key) or self.playing.setdefault(key, Playing(player, kind, item))
         playing.item = item   # a skip in catch-up is the same line with another time
         minutes = re.match(r"/timeshift/[^/]+/[^/]+/(\d+)/", urlsplit(h.path).path)
-        playing.seconds = int(minutes[1]) * 60 if minutes else 0
+        if minutes:
+            playing.lasts(int(minutes[1]) * 60)
         name = Name(self.name(kind, item))
         name.playing = playing
         if stay is None:   # a piece of HLS says nothing about the whole
@@ -609,3 +626,10 @@ class Players:
             if (playing.kind, playing.item) == (kind, item):
                 playing.named(title)
         self.count.name(kind, item, self.name(kind, item, title))   # known or not, the row is announced now
+        try:
+            seconds = self.source.length(kind, item)
+        except Exception:
+            seconds = 0
+        for playing in list(self.playing.values()) if seconds else ():
+            if (playing.kind, playing.item) == (kind, item) and playing.seconds != seconds:
+                playing.lasts(seconds)
