@@ -19,16 +19,13 @@ class Alone(unittest.TestCase):
         for word in words:
             self.assertRegex(word, "^[a-hjkmnp-z2-9]{7}$")
 
-    def test_chosen_in_setup(self):
+    def test_setup_makes_it_and_nobody_types_it(self):
         from xcstream.setup import SECTIONS
         field = next(f for f in SECTIONS["Network"][1] if f.key == "player_password")
         cfg = SimpleNamespace(player_password="abc2345")
-        self.assertEqual([field.parse(x, cfg) for x in ("Living4Room", "any", "")], ["Living4Room", "any", "abc2345"])
-        self.assertRegex(field.parse("-", cfg), "^[a-z2-9]{7}$")
-        self.assertEqual(field.display(cfg), "abc2345")
-        for bad in ("abc", "a b c d", "abc/123", "x" * 65, "p\u00e4sswort"):
-            with self.assertRaises(ValueError, msg=bad):
-                field.parse(bad, cfg)
+        self.assertEqual((field.parse("", cfg), field.display(cfg)), ("abc2345", "abc2345"))
+        for said in ("-", "any", "Living4Room"):
+            self.assertRegex(field.parse(said, cfg), "^[a-hjkmnp-z2-9]{7}$")
 
     def test_made_once_and_the_rest_of_the_file_stays(self):
         with tempfile.TemporaryDirectory() as d:

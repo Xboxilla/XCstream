@@ -18,7 +18,7 @@ All providers are at the two ports of the first one. The user name says which on
 |---|---|---|
 | Xtream server | `http://HOST:5005` | `http://HOST:5005` |
 | User name | Its name, such as `first-one` | `second-one` |
-| Password | Its own, shown in Setup | Its own, shown in Setup |
+| Password | Its own, made at random in Setup | Its own, made at random in Setup |
 | Playlist | `http://HOST:5005/playlist.m3u` | `http://HOST:5005/p/second-one/playlist.m3u?password=PASSWORD` |
 | Guide | `http://HOST:5005/epg.xml` | `http://HOST:5005/p/second-one/epg.xml?password=PASSWORD` |
 | Dashboard | `http://HOST:5005/dashboard` | `http://HOST:5005/p/second-one/dashboard` |

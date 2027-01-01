@@ -267,14 +267,16 @@ class SetupTests(Fixture, unittest.IsolatedAsyncioTestCase):
         for keys in (("7", "\x1b"), ("2", "\x1b"), ("4", "3\r")):
             self.assertEqual((await self.keys(*keys, **more)).screen.name, "Provider")
         before = self.main.read_bytes()
-        ui = await self.keys("1", "Other\r", "5", "Second_One\r", "6", "abc123\r", **more)
-        self.assertEqual([row[1] for row in ui.entries()][4:6], ["second_one", "abc123"])
+        ui = await self.keys("1", "Other\r", "5", "Second_One\r", "6", **more)
+        word = ui.cfg.player_password
+        self.assertRegex(word, "^[a-z2-9]{7}$")
+        self.assertEqual([row[1] for row in ui.entries()][4:6], ["second_one", word])
         self.assertEqual((self.main.read_bytes(), self.path.exists()), (before, False))   # not before it is saved
         ui = await self.keys("1", "Other\r", "s", "\r", **more)
         self.assertTrue(ui.saved)
         self.assertEqual(json.loads(self.main.read_text())["providers"], [dict(name="Other", folder="two")])
         saved = json.loads(self.path.read_text())
-        self.assertEqual((saved["player_user"], saved["player_password"]), ("second_one", "abc123"))
+        self.assertEqual((saved["player_user"], saved["player_password"]), ("second_one", word))
         self.assertTrue((await self.keys("8", **more)).removed)
 
     async def test_user_names_that_are_taken(self):

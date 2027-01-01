@@ -214,7 +214,7 @@ class Setting:
                 raise ValueError(f'Maximum: {self.maximum / self.scale:g} {self.units(self.maximum / self.scale)}'.rstrip() + '.')
             if isinstance(old, int) and not number.is_integer(): raise ValueError('Enter a whole number.')
             return int(number) if isinstance(old, int) else number
-        if self.key == 'player_password': return login.typed(raw)
+        if self.key == 'player_password': return login.new()   # never typed: all providers are at one port, and the same one twice could mix them
         if raw == '-': return ''
         if any(ord(c) < 32 or ord(c) == 127 for c in raw): raise ValueError('Control characters are not allowed.')
         if self.path:

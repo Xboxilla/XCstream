@@ -180,6 +180,9 @@ class SetupApplication:
             password=Condition(self.private_editor),
             read_only=Condition(lambda: self.busy or self.too_small()),
             style='class:editor')
+        # A long link is shown as a whole, in as many rows as it needs.
+        self.textbox.window.height = Dimension(min=1, max=8)
+        self.textbox.window.wrap_lines = self.textbox.window.dont_extend_height = Condition(lambda: True)
         self.body_control = FormattedTextControl(self.body, focusable=True, show_cursor=False)
         self.body_window = Window(self.body_control, wrap_lines=True, always_hide_cursor=True,
                                   dont_extend_height=True)
@@ -560,12 +563,15 @@ class SetupApplication:
                 self.say(coaxial.THERE)
             elif isinstance(getattr(self.cfg,field.key),bool):
                 setattr(self.cfg,field.key,not getattr(self.cfg,field.key)); self.say()
+            elif field is PASSWORD:
+                self.session.candidate = self.session.field_edit(field, 'new')
+                self.say(f'New password: {self.cfg.player_password}. Players need it once you save.')
             else:
                 async def apply(raw):
                     trial=await self.work('Checking value...',lambda:self.session.field_edit(field,raw.strip()))
                     self.session.candidate=trial; self.close_editor()
                 self.edit(Editor(field.label,field.label,self.field_current(field),apply,
-                                 HELP.get(field.key,field.help),reset='New password' if field is PASSWORD else 'Default'))
+                                 HELP.get(field.key,field.help),reset='Default'))
 
     def check_failover_access(self, method):
         current = self.cfg.failover_method
@@ -1076,6 +1082,10 @@ class SetupApplication:
         keys=KeyBindings()
         browsing=Condition(lambda:self.editor is None and not self.busy and not self.too_small())
         editing=Condition(lambda:self.editor is not None and not self.busy and not self.too_small())
+        @keys.add('<bracketed-paste>',filter=editing)
+        def paste(event):
+            # A copied link often ends with a line break, and the box would show the empty line after it.
+            self.textbox.buffer.insert_text(''.join(event.data.splitlines()).strip())
         @keys.add('up',filter=browsing)
         def up(_):
             self.stay()

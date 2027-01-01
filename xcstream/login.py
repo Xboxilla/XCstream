@@ -6,7 +6,6 @@ import hmac
 import json
 import os
 from pathlib import Path
-import re
 import secrets
 import string
 import tempfile
@@ -14,25 +13,15 @@ import time
 from urllib.parse import unquote
 
 LETTERS = "".join(c for c in string.ascii_lowercase + string.digits if c not in "01ilo")   # none that look like another
-FORM = re.compile(r"[A-Za-z0-9]{4,64}")
 LENGTH = 7
 ANY = "any"
-HELP = "What players sign in with. Letters and numbers; any accepts every password; - makes a new one."
+HELP = "What players sign in with. It is made at random, so that no two providers have the same."
 NO_ANSWER = "The provider did not answer or refused the login. Check Source in Setup."
 USER = "xcstream"   # in place of a password when any counts
 
 
 def new():
     return "".join(secrets.choice(LETTERS) for _ in range(LENGTH))
-
-
-def typed(text):
-    """What somebody chose in Setup. "-" makes a new one."""
-    if text == "-":
-        return new()
-    if text != ANY and not FORM.fullmatch(text):
-        raise ValueError("Use 4 to 64 letters and numbers, without spaces or symbols.")
-    return text
 
 
 def word_in(cfg):
