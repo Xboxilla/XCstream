@@ -35,7 +35,7 @@ def fixture():
 
 class WebEventBidi(unittest.TestCase):
     def test_parts_preserve_every_character_and_escape_markup(self):
-        for prefix, tail in (('T1: ', '  READY — MPEG-TS'), ('', ' refused: all 5 tuners are in use')):
+        for prefix, tail in (('T1: ', '  READY — MPEG-TS'), ('NO: ', ' REFUSED — Tuners: 5/5')):
             for title in (*TITLES, '<script>alert("x")</script> & סוף.'):
                 message = prefix+'ערוץ 11 — '+title+tail
                 parts = M['_web_event_parts'](message)

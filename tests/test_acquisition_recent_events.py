@@ -200,7 +200,7 @@ class AcquisitionEvents(unittest.TestCase):
         self.event('BUFFERED'); self.event('READY')
         self.assertEqual(self.state.log_history, before)
         with patch.object(M['time'], 'monotonic', side_effect=[0, 60, 121]):
-            for _ in range(3): M['log']('Sport refused: all 5 tuners are in use (player 192.0.2.1)', 'WARN', recent_key=('c', 'p'))
+            for _ in range(3): M['log']('NO: Sport REFUSED — Tuners: 5/5 (Player 192.0.2.1)', 'WARN', recent_key=('c', 'p'))
         rows = [r for r in self.state.log_history if '_retry_key' in r]
         self.assertEqual([r['_attempts'] for r in rows], [2, 1])
 

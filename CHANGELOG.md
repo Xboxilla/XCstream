@@ -30,7 +30,7 @@
 - Empty `XC_` variables count as not set. More settings have a variable.
 - On Linux and Windows the default buffer folder is in the system's temporary folder, not in `/private/tmp`.
 - A warning when the Xtream account allows fewer connections than there are tuners. A provider that refuses is asked less and less often.
-- The terminal and the dashboard show NO CHANNELS when the lineup is empty. A narrow terminal leaves out whole numbers instead of cutting them. Setup keeps a login that did not work, so that it can be corrected, and says when the guide goes with the old source.
+- In the terminal and the dashboard the 0 of an empty lineup is amber. A narrow terminal leaves out whole numbers instead of cutting them. Setup keeps a login that did not work, so that it can be corrected, and says when the guide goes with the old source.
 - Every provider has one page in Setup with its name, source, guide, tuners, user name and password. The user name can be changed. A damaged `XCstream.json` is named, and kept when Setup replaces it.
 - Direct accepts UTF-8 names. The RAM buffer never uses a `/tmp` that is on disk.
 
