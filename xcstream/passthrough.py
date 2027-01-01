@@ -24,6 +24,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit
 from . import catchup_clock
 
 SILENT = 60      # seconds the provider may say nothing
+PAUSED = 600     # seconds a player may take nothing. Somebody who pauses and turns off the TV must not keep a tuner and a connection all night. Players that go on later ask again
 SMALL = 4 << 20   # bytes. A part that is not larger than this is one of many, see small_part()
 TRIES = 5         # so many times may the provider end in the middle of one part
 GAP = 1 << 20     # so far ahead may the next one be to be read from the same connection
@@ -70,7 +71,7 @@ def pass_through(player, address, silent=SILENT, log=lambda line: None, back=lam
     there is never a second connection to the provider. Leave it out only for what is not video. A refusal is passed on like any other
     answer. `back` makes the address a player gets for a piece of HLS; left out, it fetches
     the pieces itself. Raises OSError or HTTPException when there is no answer at all."""
-    player.connection.settimeout(None)   # a player may pause for as long as it likes
+    player.connection.settimeout(PAUSED)
     player.close_connection = True       # one video for each connection
     line, kept = Line(player), None
     try:
@@ -367,8 +368,13 @@ class Line:
 
     def watch(self):
         try:
-            if self.player.connection.recv(1, socket.MSG_PEEK):
-                return   # not gone: it asks for something else already
+            while not self.gone:
+                try:
+                    if self.player.connection.recv(1, socket.MSG_PEEK):
+                        return   # not gone: it asks for something else already
+                    break
+                except TimeoutError:   # PAUSED is for what is sent. One that plays says nothing for hours
+                    pass
         except ValueError:
             return   # https: there is no looking ahead, so it shows when the next video is sent
         except OSError:
