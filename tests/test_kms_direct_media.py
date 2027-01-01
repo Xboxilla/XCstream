@@ -108,9 +108,7 @@ class DirectRealMediaTests(unittest.TestCase):
                 self.assertNotIn('-analyzeduration',command)
                 self.assertNotIn('-probesize',command)
                 self.assertIn('+genpts+discardcorrupt',command)
-                self.assertEqual('-reconnect_at_eof' in command, not hls)
-                for option in ('-reconnect','-reconnect_streamed','-reconnect_delay_max'):
-                    self.assertIn(option,command)
+                self.assertFalse([option for option in command if option.startswith('-reconnect')])
                 if hls:
                     # No repeated fetch before the first segment. Later live
                     # playlist reloads are necessary and must remain bounded.

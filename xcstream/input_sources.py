@@ -1,10 +1,12 @@
 """Bounded operator-configured inputs. No media engine or tuner ownership."""
+import copy
 import hashlib
 import http.client
 import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import ssl
 import tempfile
@@ -19,6 +21,10 @@ from xcstream import __version__
 
 TIMEOUT = 5
 DEADLINE = 30
+GUIDE_DEADLINE = 300  # a large guide takes minutes; silence still ends it after TIMEOUT
+SOURCE_INTERVAL = 3600  # seconds between downloads of a lineup or guide, unless the check interval was changed
+_FETCHED = {}  # cache file -> (when it was downloaded, its identity)
+_FAILED = {}   # cache file -> (how often in a row, when it last did, why)
 MAX_INPUT = 128 * 1024 * 1024
 LARGE_GUIDE_BYTES = 128 * 1024 * 1024  # Setup advisory only; XMLTV is not size-capped.
 LARGE_PLAYLIST_BYTES = 128 * 1024 * 1024  # Setup advisory only; M3U is not size-capped.
@@ -240,15 +246,16 @@ def open_http(url, *, method='GET', headers=None, deadline=None):
     raise ValueError('Too many upstream redirects')
 
 
-def download(url, *, limit=MAX_INPUT, diagnostics=None):
+def download(url, *, limit=MAX_INPUT, diagnostics=None, seconds=None):
     check_input_cancelled()
     metrics = diagnostics if diagnostics is not None else {}
     metrics.clear()
     if not FETCH_SLOTS.acquire(blocking=False): raise InputDownloadError('Input fetch capacity reached', kind='capacity')
+    seconds = DEADLINE if seconds is None else seconds
     started = time.monotonic()
     data = bytearray()
     try:
-        with open_http(url, headers={'User-Agent': f'XCstream/{__version__}'}, deadline=started+DEADLINE) as response:
+        with open_http(url, headers={'User-Agent': f'XCstream/{__version__}'}, deadline=started+seconds) as response:
             encoding = response.getheader('Content-Encoding', 'identity')
             content_type = response.getheader('Content-Type', '').split(';', 1)[0].strip().lower()
             metrics.update(status=response.status,
@@ -262,7 +269,7 @@ def download(url, *, limit=MAX_INPUT, diagnostics=None):
             if size and (not size.isdecimal() or (limit is not None and int(size) > limit)): raise InputDownloadError('Input exceeds download limit', kind='size-limit')
             while True:
                 check_input_cancelled()
-                if time.monotonic() - started > DEADLINE: raise InputDownloadError('Input download deadline exceeded', kind='timeout')
+                if time.monotonic() - started > seconds: raise InputDownloadError('Input download deadline exceeded', kind='timeout')
                 chunk = response.read1(65536 if limit is None else min(65536, limit + 1 - len(data)))
                 check_input_cancelled()
                 if not chunk: break
@@ -381,6 +388,8 @@ def authenticate_xtream(cfg):
     if info['auth'] not in (1, '1') or str(info.get('status', '')).strip().lower() in (
             'disabled', 'banned', 'expired'):
         raise InputDownloadError('Xtream authentication denied', kind='auth')
+    allowed = str(info.get('max_connections') or '')
+    return int(allowed) if allowed.isdecimal() else 0
 
 
 def catalog_advisory(counts):
@@ -419,8 +428,11 @@ def live_playlist(cfg, *, diagnostics=None):
             name = sid
         logo = item.get('stream_icon')
         if not isinstance(logo, str): logo = ''
+        # Only as a whole part of the address: a short login can be in any other word.
         decoded = unquote(logo)
-        if cfg.xtream_password in decoded or cfg.xtream_username in decoded: logo = ''
+        parts = re.split(r'[/?&=:@]', decoded)
+        if any(x in parts or (re.search(r'[/?&=:@]', x) and x in decoded)
+               for x in (cfg.xtream_password, cfg.xtream_username)): logo = ''
         lines += [f'#EXTINF:-1 tvg-chno="{channel}" tvg-id="{clean(item.get("epg_channel_id"))}" '
                   f'tvg-logo="{clean(logo)}" group-title="{clean(item.get("category_id"))}",{name}',
                   media_url(cfg, 'live', sid, 'ts')]
@@ -489,16 +501,27 @@ def resolve_input(cfg, kind, directory, validate, warn=lambda message: None, *, 
             raise ValueError(f'{kind.upper()} changed during validation')
         return ValidatedInput(path, before, result)
 
+    if reuse:
+        # Without this the provider is asked to sign in and for all of its lists every two minutes, 720
+        # times a day, and a guide of 200 MB is downloaded as often. After a failure it is asked again then.
+        every = SOURCE_INTERVAL if getattr(cfg, 'epg_poll_interval', 120) == 120 else 0
+        when, known = _FETCHED.get(destination, (0, None))
+        if known and known == _input_identity(destination) and time.monotonic() - when < every:
+            return destination
+        # One that refuses is not asked 720 times a day either. A provider that is only away is back sooner.
+        failures, last, denied = _FAILED.get(destination, (0, 0, None))
+        held = denied if every and failures and time.monotonic() - last < min(1800 if input_failure_kind(denied, '') == 'auth' else 600, 50 * 2 ** failures) else None
     temporary = None
     metrics = {}
     stage = 'download'
     try:
+        if reuse and held is not None: raise copy.copy(held)
         if kind == 'xml':
-            data = download(xtream_url(cfg, 'xmltv.php') if xtream else value, limit=None, diagnostics=metrics)
+            data = download(xtream_url(cfg, 'xmltv.php') if xtream else value, limit=None, diagnostics=metrics, seconds=GUIDE_DEADLINE)
         elif xtream:
             if diagnostics is not None: diagnostics.clear()
-            authenticate_xtream(cfg)
-            if diagnostics is not None: diagnostics['authenticated'] = True
+            allowed = authenticate_xtream(cfg)
+            if diagnostics is not None: diagnostics.update(authenticated=True, connections=allowed)
             data = live_playlist(cfg, diagnostics=diagnostics)
         else:
             data = download(value, limit=None)
@@ -534,9 +557,13 @@ def resolve_input(cfg, kind, directory, validate, warn=lambda message: None, *, 
             else:
                 parsed = None
         check_input_cancelled()
+        if reuse:
+            _FETCHED[destination] = (time.monotonic(), _input_identity(destination))
+            _FAILED.pop(destination, None)
         return parsed or destination
     except (ValueError, OSError, TypeError, KeyError, ET.ParseError) as exc:
         check_input_cancelled()
+        if reuse and held is None: _FAILED[destination] = (min(failures + 1, 9), time.monotonic(), copy.copy(exc))  # without its traceback, which holds the download
         if kind == 'm3u' and xtream and diagnostics is not None:
             if getattr(exc, 'kind', '') == 'empty':
                 skipped = diagnostics.get('catalog_counts', (0, 0, 0))[2]

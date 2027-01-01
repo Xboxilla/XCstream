@@ -541,9 +541,12 @@ class MpegTsTimestampObserver:
                 found[pid] = "audio"
             offset = descriptor_end
         if found:
+            # Other audio tracks have clocks of their own, and would be mixed into one.
+            audio = min((pid for pid, kind in found.items() if kind == "audio"), default=None)
             self._streams_by_pmt[pmt_pid] = {
                 pid: found[pid]
                 for pid in sorted(found)[:MAX_TRACK_PIDS]
+                if found[pid] == "video" or pid == audio
             }
             self._rebuild_stream_kinds()
 

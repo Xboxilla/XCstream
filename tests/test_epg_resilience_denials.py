@@ -63,7 +63,7 @@ class ChannelResilience(unittest.TestCase):
         self.assertEqual({p.get('channel') for p in root.findall('programme')}, {'c', 'C'})
         self.assertNotIn('Never remap', self.dest.read_text())
         self.assertIn('3 skipped', self.summaries()[0].args[0])
-        self.assertTrue(any(c.args[0] == 'EPG updated — 1 invalid programmes skipped'
+        self.assertTrue(any(c.args[0] == 'EPG updated — 1 invalid programs skipped'
                             for c in self.logger.call_args_list))
 
     def test_conflicting_metadata_keeps_only_shared_fields_and_exact_id(self):
@@ -134,9 +134,9 @@ class DenialEvents(unittest.TestCase):
         p = patch.object(M['time'], 'strftime', side_effect=lambda *_: self.stamp)
         p.start(); self.addCleanup(p.stop)
 
-    def deny(self, channel='c', programme='Programme', peer='192.0.2.77', reason='DENIED', capacity='5/5'):
-        message = f'NO: Channel — {programme} {reason} — Active: {capacity} (Peer {peer})'
-        M['log'](message, 'WARN', recent_key=(channel, message.rsplit(' — Active: ', 1)[0], peer))
+    def deny(self, channel='c', programme='Programme', peer='192.0.2.77', reason='REFUSED', capacity=5):
+        message = f'NO: Channel — {programme} {reason} — Tuners: 5/{capacity} (Player {peer})'
+        M['log'](message, 'WARN', recent_key=(channel, message.rsplit(' — Tuners: ', 1)[0], peer))
         return message
 
     def test_first_immediate_nine_requests_one_current_entry_all_disk_records(self):
@@ -152,7 +152,7 @@ class DenialEvents(unittest.TestCase):
         latest = self.state.log_history[-1]
         self.assertEqual(latest['ts'], '16:06:04')
         self.assertEqual(latest['level'], 'WARN')
-        self.assertEqual(latest['display_msg'], message.replace(' (Peer ', ' · 9 attempts (Peer '))
+        self.assertEqual(latest['display_msg'], message.replace(' (Player ', ' · 9 attempts (Player '))
         records = list(self.disk.queue)
         denials = [r for r in records if r[0] == 'WARN']
         self.assertEqual(len(denials), 9)
@@ -161,16 +161,24 @@ class DenialEvents(unittest.TestCase):
 
     def test_distinct_id_programme_peer_reason_and_quiet_episode(self):
         self.deny(); self.deny(channel='other'); self.deny(programme='Other')
-        self.deny(peer='192.0.2.78'); self.deny(reason='OTHER DENIAL')
+        self.deny(peer='192.0.2.78'); self.deny(reason='NOT ADMITTED')
         self.assertEqual(len(self.state.log_history), 5)
         self.now = 61; self.deny()
         self.assertEqual(len(self.state.log_history), 6)
         self.assertEqual(self.state.log_history[-1]['_attempts'], 1)
 
     def test_capacity_changes_update_display_not_request_identity(self):
-        self.deny(); self.deny(capacity='4/4')
+        self.deny(); self.deny(capacity=4)
         self.assertEqual(len(self.state.log_history), 1)
-        self.assertIn('Active: 4/4 · 2 attempts', self.state.log_history[-1]['display_msg'])
+        self.assertIn('Tuners: 5/4 · 2 attempts', self.state.log_history[-1]['display_msg'])
+
+    def test_words_of_the_real_message(self):
+        with patch.dict(G, get_current_program=lambda *_: {}):
+            said = [M['_no_tuner_log_message']('7', 'Sport', n, n, '127.0.0.1') for n in (3, 1)]
+        self.assertEqual(said, ['NO: Sport REFUSED — Tuners: 3/3 (Player 127.0.0.1)',
+                                'NO: Sport REFUSED — Tuners: 1/1 (Player 127.0.0.1)'])
+        self.assertEqual(M['_web_event_parts'](said[0].replace('Sport', 'ערוץ 11')),
+                         ['NO: ', 'ערוץ 11', '', '', ' REFUSED — Tuners: 3/3 (Player 127.0.0.1)'])
 
     def test_concurrent_retries_atomic_and_cache_limit_preserved(self):
         with ThreadPoolExecutor(max_workers=4) as pool:

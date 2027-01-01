@@ -119,6 +119,7 @@ class PublicationTimeline:
             self._pcr_pid = (section[8] & 31) << 8 | section[9]
             pos = 12 + ((section[10] & 15) << 8 | section[11])
             expected = set()
+            audio = set()
             while pos + 5 <= size - 4:
                 kind = section[pos]
                 if kind in (0x1b, 0x24):
@@ -129,10 +130,14 @@ class PublicationTimeline:
                 length = (section[pos+3] & 15) << 8 | section[pos+4]
                 descriptors = section[pos+5:pos+5+length]
                 private_audio = kind == 6 and any(x in descriptors for x in (b'AC-3', b'EAC3'))
-                if kind in AV_TYPES or private_audio:
+                if private_audio or kind in (3, 4, 0x0f, 0x11, 0x81, 0x87):
+                    audio.add(stream_pid)
+                elif kind in AV_TYPES:
                     expected.add(stream_pid)
                 pos += 5 + length
-            if len(expected) > 32:
+            if audio:  # more tracks can be silent, and a boundary must not wait for those
+                expected.add(min(audio))
+            if len(expected) + len(audio) > 32:
                 raise BoundaryError('too many elementary streams')
             self._expected.update(expected)
 

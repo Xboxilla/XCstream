@@ -22,6 +22,9 @@ def _header(headers, name: str, *, required: bool = False) -> str:
     if len(values) > 1 or (required and not values):
         raise ValueError("Invalid Direct request headers")
     value = values[0] if values else ""
+    if not value.isascii():  # names are sent as UTF-8, and headers are read as Latin-1
+        try: value = value.encode("latin-1").decode("utf-8")
+        except UnicodeError: pass
     if (len(value) > 4096 or any(unicodedata.category(c).startswith("C") for c in value)
             or (required and not value.strip())):
         raise ValueError("Invalid Direct request headers")

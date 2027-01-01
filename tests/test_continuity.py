@@ -244,9 +244,9 @@ class PipelineContinuityObservationTests(unittest.TestCase):
                     available.mux_telemetry_args,
                     [
                         "-stats_mux_pre:v", "pipe:2",
-                        "-stats_mux_pre:a", "pipe:2",
+                        "-stats_mux_pre:a:0", "pipe:2",
                         "-stats_mux_pre_fmt:v", self.module["TELEMETRY_FORMAT"],
-                        "-stats_mux_pre_fmt:a", self.module["TELEMETRY_FORMAT"],
+                        "-stats_mux_pre_fmt:a:0", self.module["TELEMETRY_FORMAT"],
                     ],
                 )
             finally:
