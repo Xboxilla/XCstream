@@ -12,7 +12,7 @@ Start with [xcstream_main.py](../xcstream_main.py). Search by symbol rather than
 | Who decides recovery? | `Engine.watchdog_loop`; follow producer-generation checks before interpreting asynchronous results |
 | Which Slate can be served? | `_prepare_required_outage_slate`, `matched_slate`, `custom_slate`, `slate_resources` |
 | What is published to clients? | `input_sources`, `_load_initial_lineup`, `EPGEngine`, `hdhomerun`, `direct` |
-| How do movies, catch-up and Xtream logins work? | `players.Players`, then `tunercount` (who has a tuner), `passthrough` (the video), `catalog` (the lists), `sharedlive` |
+| How do movies, catch-up and Xtream logins work? | `players.Players`, then `tunercount` (who has a tuner), `passthrough` (the video), `catchup_clock` (the time in a recording), `catalog` (the lists), `sharedlive` |
 | What reaches operators? | `EmulatorState`, `terminal_hud_loop`, `DashboardHandler`, `_render_dashboard` |
 | Where is update trust enforced? | `update_service`, `update_trust`, `update_package`, `update_install`, `update_handoff` |
 
