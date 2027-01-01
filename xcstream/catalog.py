@@ -508,7 +508,7 @@ class M3U(Source):
             ext = ending(e["url"])
             if kind == "live":
                 days = self.days(e)
-                live.append({**base, "num": len(live) + 1, "stream_type": "live", "stream_id": n, "stream_icon": e.get("tvg-logo", ""),
+                live.append({**base, "num": whole(e.get("tvg-chno")) or len(live) + 1, "stream_type": "live", "stream_id": n, "stream_icon": e.get("tvg-logo", ""),
                              "epg_channel_id": e.get("tvg-id") or None, "tv_archive": int(days > 0), "tv_archive_duration": days})
             elif kind == "movie":
                 movies.append({**base, "num": len(movies) + 1, "stream_type": "movie", "stream_id": n, "stream_icon": e.get("tvg-logo", ""),

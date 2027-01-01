@@ -24,6 +24,7 @@ import time
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from weakref import WeakValueDictionary
 
+from xcstream import catchup_clock
 from xcstream.catalog import M3U, Xtream, clean, ending, login_in, media, open_source, spelled
 from xcstream.input_sources import has_guide, live_source
 from xcstream.passthrough import kind_of, live_channel, open_piece, pass_through, piece_address, what_is
@@ -568,9 +569,9 @@ class Players:
             self.make_room(player, self.streams.get(channel) if channel else None)
         playing = self.playing.get(key) or self.playing.setdefault(key, Playing(player, kind, item))
         playing.item = item   # a skip in catch-up is the same line with another time
-        minutes = re.match(r"/timeshift/[^/]+/[^/]+/(\d+)/", urlsplit(h.path).path)
-        if minutes:
-            playing.lasts(int(minutes[1]) * 60)
+        show = catchup_clock.asked(h.path) if kind == "catch-up" else None
+        if show:
+            playing.lasts(show[1] * 60)
         name = Name(self.name(kind, item))
         name.playing = playing
         if stay is None:   # a piece of HLS says nothing about the whole

@@ -1127,6 +1127,7 @@ class FromM3U(Base):
         rows = self.api("get_live_streams")
         self.assertEqual([(r["name"], r["tv_archive"]) for r in rows], [("One", 1), ("Two", 1), ("Three", 1), ("Four", 1)])
         self.assertEqual(rows[0]["stream_id"], 500)   # the number in its address
+        self.assertEqual([r["num"] for r in rows], [7, 2, 3, 4])   # its own number, or else its place
         self.assertEqual([(r["name"], r["stream_id"], r["container_extension"]) for r in self.api("get_vod_streams")], [("A Film", 9, "mkv")])
         show = self.api("get_series")[0]
         self.assertEqual((show["name"], self.api("get_series_info", series_id=show["series_id"])["episodes"]["1"][0]["id"]), ("A Show", "10"))

@@ -17,6 +17,7 @@ Times are in ticks of 90 kHz and start again after 26.5 hours (33 bits). Players
 Standard library only."""
 import re, threading, time
 from collections import OrderedDict, deque
+from urllib.parse import parse_qs, urlsplit
 
 SECOND, WRAP = 90000, 1 << 33
 BACK, AHEAD = SECOND, 10 * SECOND   # a clock that goes back or ahead by more than this has jumped
@@ -35,12 +36,24 @@ MARKED = re.compile(rb"[\1-\3]")
 titles, lock = OrderedDict(), threading.Lock()
 
 
+def asked(path):
+    """(what names the recording, minutes) of an address of catch-up in one of its two forms, else None."""
+    if m := PATH.match(path):
+        return m[1], int(m[2])
+    u = urlsplit(path)
+    if u.path == "/streaming/timeshift.php":
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if q.get("duration", "").isdecimal() and q.get("stream") and q.get("start"):
+            return f"{q['duration']}/{q['start']}/{q['stream']}.ts", int(q["duration"])
+    return None
+
+
 def steady(path, r, first=b""):
     try:
-        m, h = PATH.match(path), r.headers
+        m, h = asked(path), r.headers
         part = re.match(r"bytes (\d+)-\d+/(\d+)$", h.get("Content-Range") or "")
         at, size = (int(part[1]), int(part[2])) if part and r.status == 206 else (0, int(h.get("Content-Length") or 0) if r.status == 200 else 0)
-        if m and size and (h.get("Content-Encoding") or "identity").lower() == "identity" and (title := of(m[1], int(m[2]), size)):
+        if m and size and (h.get("Content-Encoding") or "identity").lower() == "identity" and (title := of(*m, size)):
             return Steady(r, title, at, first), b""
     except (AttributeError, ValueError):
         pass
@@ -126,6 +139,9 @@ class Title:
     def possible(self, at, value):
         since = (value - self.start) % WRAP
         if since <= self.length * 1.5 + 120 * SECOND:
+            return True
+        # Providers add to what was asked for. With the bit rate of real video the file only is that long.
+        if since <= self.length * 4 and at * 8 * SECOND >= 500_000 * since:
             return True
         # Longer than was asked for. The part that was read from the start tells if the file is as large as that.
         likely = at / self.far[0] * self.far[1] if self.far and self.far[1] > 2 * SECOND else 0
