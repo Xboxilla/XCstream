@@ -152,6 +152,7 @@ class SetupApplication:
         self.check_cancel = None
         self._media_checked = False
         self._pending_source = None
+        self._typed = None          # a login that did not work, to be corrected
         self._reconcile = None
         self._guide_checks = {}
         self._guide_sizes = {}
@@ -413,7 +414,9 @@ class SetupApplication:
             return [(label,'✓' if bool(c.custom_slate_video)==custom else '',custom)
                     for label,custom in (('Default Slate',False),('Custom Slate',True))]
         if name == 'Source unavailable':
-            return [(label,'',i) for i,label in enumerate(('Try Again','Change Source','Continue Without Verification'))]
+            return [(label,'',i) for i,label in enumerate(
+                ('Try Again','Change Source','Continue Without Verification')
+                + (('Enter Login Again',) if self._pending_source.live_source=='xtream' and not self._pending_source.coaxial else ()))]
         if name == 'Discard changes?':
             return [('Keep editing','','keep'),('Quit without saving','','quit')]
         return []
@@ -502,6 +505,7 @@ class SetupApplication:
             trial = self._pending_source
             if action == 0: await self.verify_lineup(trial, retry=True)
             elif action == 1: self._pending_source=None; self.pop()
+            elif action == 3: self._pending_source=None; self.pop(); self.credential_editor(trial,0)
             else:
                 self.session.verification[source_key(trial)] = 'Not Verified'
                 self.pop(); await self.accept_source(trial)
@@ -737,7 +741,10 @@ class SetupApplication:
             self.coaxial_editor(); return
         if live and trial.coaxial: trial=replace(trial,**coaxial.LEFT)  # not its login under another name
         if live and selected=='Xtream Codes':
-            trial.live_source='xtream'; self.credential_editor(trial,0); return
+            trial.live_source='xtream'
+            if self._typed and self.screen.name == 'Source':
+                trial=replace(trial,**{key:getattr(self._typed,key) for key in ('xtream_server','xtream_username','xtream_password')})
+            self.credential_editor(trial,0); return
         if not live and selected=='None':
             trial.epg_source='none'; trial.xtream_epg_enabled=False
             self.accept_guide(trial); return
@@ -763,7 +770,7 @@ class SetupApplication:
                 self.close_editor(); self.accept_guide(result, size=size)
         self.edit(Editor(('Source ' if live else 'Guide ')+selected,selected,
                          current, apply,
-                         'Channel playlist (M3U).' if live else 'Programme guide (XMLTV).',url=selected=='URL'))
+                         'Channel playlist (M3U).' if live else 'TV guide (XMLTV).',url=selected=='URL'))
 
     def credential_editor(self, trial, index):
         key,label=(('xtream_server','Server URL'),('xtream_username','Username'),('xtream_password','Password'))[index]
@@ -798,6 +805,7 @@ class SetupApplication:
                 self.session.verification[key]='Unavailable'
             self.close_editor()
             self._pending_source=trial
+            if trial.live_source == 'xtream' and not trial.coaxial: self._typed=trial
             if not retry: self.push('Source unavailable')
             self.say(' '.join(filter(None,(verification_failure_message(exc),'' if not coaxial.used(trial) else coaxial.REFUSED if denied else coaxial.VPN))),True)
             return
@@ -846,7 +854,7 @@ class SetupApplication:
         return ''
 
     async def accept_source(self, trial, *, playlist_size=None):
-        self._pending_source=None
+        self._pending_source=self._typed=None
         if self.screen.name=='Coaxial': self.pop()
         catalog_notice = primary_notice = ''
         if isinstance(playlist_size, CatalogCheck):
@@ -856,6 +864,7 @@ class SetupApplication:
         advisory = ''
         guide_error = ''
         guide_size = 0
+        guide_gone = ''
         if trial.live_source=='xtream' and automatic and not trial.coaxial:
             # The intended automatic selection is independent of availability.
             # A failed/bypassed check must not silently convert it to None.
@@ -870,6 +879,7 @@ class SetupApplication:
                 message+=' · '+guide_error
         elif trial.live_source!='xtream' and guide_label(self.cfg)=='Xtream Codes':
             trial.epg_source='none'; trial.xtream_epg_enabled=False
+            guide_gone = 'Guide is now None, because it came from the old source.'
         advisory = self.source_advisory(trial, playlist_size, guide_size) or advisory
         if advisory and guide_error: advisory += ' '+guide_error
         if catalog_notice:
@@ -879,6 +889,7 @@ class SetupApplication:
         duplicate = failover.duplicate_notice(self.cfg, trial)
         if duplicate:
             advisory = ' '.join(filter(None, (duplicate, advisory or guide_error)))
+        if guide_gone: message, advisory = message+'. '+guide_gone, advisory and advisory+' '+guide_gone
         notice = self.coaxial_notice(trial)
         if notice: message, advisory = message+'. '+notice, advisory and advisory+' '+notice
         self.session.candidate=trial

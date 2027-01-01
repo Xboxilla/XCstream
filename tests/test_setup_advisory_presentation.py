@@ -40,7 +40,7 @@ class PresentationMessages(base.Fixture,unittest.TestCase):
             subject='Guide' if guide else 'Source'
             for kind,detail in cases.items():
                 expected=subject+': Unavailable. '+detail.format(object=subject.lower(),
-                    data='XMLTV data' if guide else 'source data',items='programmes' if guide else 'channels')
+                    data='XMLTV data' if guide else 'source data',items='programs' if guide else 'channels')
                 self.assertEqual(str(GuideVerificationError(kind,503,subject=subject)),expected)
                 if kind=='empty' and not guide:
                     exc=ValueError('The selected source contains no usable Live TV channels.')
@@ -150,7 +150,7 @@ class AdvisoryJourneys(base.Fixture,unittest.IsolatedAsyncioTestCase):
                 await self.enter_provider(initial)
                 before=asdict(self.ui.cfg)
                 self.assertEqual(self.ui.screen.name,'Source unavailable')
-                self.assertEqual([r[0] for r in self.ui.entries()],['Try Again','Change Source','Continue Without Verification'])
+                self.assertEqual([r[0] for r in self.ui.entries()],['Try Again','Change Source','Continue Without Verification','Enter Login Again'])
                 self.assertEqual(self.ui.message,'Source: Unavailable. HTTP error (503).')
                 await self.key('1');self.assertEqual(self.session.verify_source.call_count,2)
                 await self.key('2');self.assertEqual(self.ui.screen.name,'Source')
@@ -176,7 +176,7 @@ class AdvisoryJourneys(base.Fixture,unittest.IsolatedAsyncioTestCase):
                     for kind in ('File','URL'):
                         await self.ui.select_source(kind,live=live)
                         self.assertEqual(self.ui.editor.title,('Source ' if live else 'Guide ')+kind)
-                        self.assertEqual(self.ui.editor.help,'Channel playlist (M3U).' if live else 'Programme guide (XMLTV).')
+                        self.assertEqual(self.ui.editor.help,'Channel playlist (M3U).' if live else 'TV guide (XMLTV).')
                         if kind=='URL':
                             await self.key('https://u:p@fixture.invalid\r')
                             self.assertEqual(self.ui.message,'Enter a valid URL beginning with http:// or https://.')

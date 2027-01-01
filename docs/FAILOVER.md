@@ -9,7 +9,7 @@ not cause a provider switch.
 
 Enable M3U or HDHomeRun and configure your primary Source. Its lineup determines
 which channels you can tune. A backup supplies an alternate stream, not extra
-channels or a different programme guide.
+channels or a different program guide.
 
 1. Open **Integration → Failover → XCstream → Add Backup Source**.
 2. Give the backup a unique name. Under **Source**, choose **Xtream Codes**,
