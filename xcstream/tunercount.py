@@ -19,8 +19,8 @@ HOW LONG A TUNER IS KEPT
 
     - LINGER seconds after the last request ends, because a player that skips comes back.
     - PIECES seconds after the last piece of HLS, which never says that it is done.
-    - STAYS seconds after the last part of what is really watched, which is when WATCHED bytes of it went
-      out. Many players take a large part in a second, close, and play that from their memory before they
+    - STAYS seconds after the player has played what it got of something that is really watched, which is
+      when WATCHED bytes of it went out. Many players take a large part in a second, close, and play that from their memory before they
       ask for the next one. Nobody else gets the tuner in between, and no connection is open then. It ends
       early when the same player goes on to something else, see go_on().
 
@@ -33,6 +33,7 @@ HOW LONG A TUNER IS KEPT
         pass_through(handler, address, turn=turn)       # one piece of HLS
 
 `using(..., sent=f)`: f() is how many bytes of it the player got so far. Without it nothing counts as watched.
+`ahead=f`: f() is how many seconds of it the player has and did not play yet.
 
 `take(name)` returns a tuner, or None when all are in use. `give(tuner)` gives it back. Both
 are called with a lock held, so they have to be quick and must not call this again.
@@ -44,7 +45,8 @@ from contextlib import contextmanager
 KEPT = 2       # seconds the connection of a small part is kept for the next part, see small_part() in passthrough.py
 LINGER = 3     # seconds a tuner is kept after the last request ends
 PIECES = 30    # seconds it is kept after the last piece of HLS: players fetch some ahead, then wait
-STAYS = 60     # seconds it is kept after the last part of something that is watched
+STAYS = 60     # seconds it is kept after all is played that the player got of something that is watched
+FORGET = 600   # seconds until it is not known any more that something was watched
 WATCHED = 16 << 20   # bytes. ffprobe takes up to 14 MB of a file to look at it, a third of that only into the buffers on the way
 ANSWER = 4096        # bytes. An answer without video, such as a refusal, is not larger
 SWITCH = 1     # seconds a player that changes to something else may take to close what it had
@@ -197,15 +199,15 @@ class TunerCount:
         time on, so there it is the channel only: "71" of "71 2026-12-28:18-30"."""
         return player, kind, item.partition(" ")[0] if kind == "catch-up" else item
 
-    def stop(self, line, stay=LINGER, watched=False):
+    def stop(self, line, stay=LINGER, watched=False, ahead=0):
         with self.lock:
             line["open"] -= 1
             line["until"] = max(line["until"], self.clock() + stay)
             if watched and line["on"]:
-                line["last"] = self.clock() + STAYS
+                line["last"] = self.clock() + STAYS + ahead
 
     @contextmanager
-    def using(self, player, kind, item, name, stay=LINGER, sent=lambda: 0):
+    def using(self, player, kind, item, name, stay=LINGER, sent=lambda: 0, ahead=lambda: 0):
         """A tuner for as long as this lasts, however it ends, and `stay` seconds more, or STAYS when it is watched."""
         line = self.start(player, kind, item, name)
         line["hls"] = line.get("hls") or stay == PIECES
@@ -217,7 +219,7 @@ class TunerCount:
         finally:
             now = sent()
             line["got"] = now - begun, self.clock()
-            self.stop(line, stay, now - begun >= WATCHED and now - before > ANSWER)
+            self.stop(line, stay, now - begun >= WATCHED and now - before > ANSWER, ahead())
 
     def name(self, kind, item, name):
         """A title that had to be looked up. The video never waits for it."""
@@ -250,7 +252,7 @@ class TunerCount:
             now = self.clock()
             for line in self.lines.values():
                 line["turn"].drop(KEPT)
-            self.before = {k: b for k, b in self.before.items() if now - b[1] < STAYS}
+            self.before = {k: b for k, b in self.before.items() if now - b[1] < FORGET}
             self.end([k for k, l in self.lines.items() if not l["open"] and max(l["until"], l["last"]) <= now])
 
     def end(self, keys):

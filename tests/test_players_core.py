@@ -2,6 +2,7 @@
 
 A made-up provider and example.py, both on this computer. Takes about two minutes."""
 import contextlib, datetime, gzip, http.client, io, json, os, random, re, select, socket, tempfile, threading, time, unittest, unittest.mock
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -901,6 +902,36 @@ class Counting(unittest.TestCase):
         got = self.got.setdefault((player, kind, item), [0])
         with self.count.using(player, kind, item, item, stay, lambda: got[0]):
             got[0] += size
+
+    def test_a_player_with_minutes_in_its_memory_keeps_its_tuner(self):
+        """Measured: the start, a look at the end, four parts of 32 MB in ten seconds, and the next one 95 seconds later."""
+        from xcstream.players import Playing
+        self.free, size = 1, 955_036_616
+        with patch("xcstream.players.time.monotonic", lambda: self.now):
+            p = Playing("a", "catch-up", "71 x")
+            p.seconds = 1800
+
+            def part(begin, n):
+                with self.count.using("a", "catch-up", "71 x", "Show", sent=lambda: p.sent, ahead=p.ahead):
+                    p.header("Content-Range", f"bytes {begin}-{size - 1}/{size}")
+                    p.wrote(n)
+            part(0, 3_500_000)
+            part(size - 250_000, 250_000)
+            self.assertLess(p.part(), .01)   # a look at the end is not the end
+            for k in range(4):
+                self.later(2)
+                part(1_131_445 + k * 33_550_336, 33_554_432)
+            self.assertAlmostEqual(p.part(), .142, 2)
+            self.later(95)
+            self.assertEqual((self.free, self.said), (0, ["Show"]))
+            with self.assertRaises(NoTuner):
+                self.part("b")
+            part(135_332_789, 33_554_432)
+            self.assertEqual(self.said, ["Show"])   # never given back
+            part(700_000_000, 1_000_000)   # a skip: what it had is thrown away
+            self.assertLess(p.ahead(), 3)
+            self.later(STAYS + 3)
+            self.assertEqual(self.free, 1)
 
     def test_what_is_watched_in_parts_keeps_its_tuner(self):
         self.free = 1
