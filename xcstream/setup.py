@@ -9,13 +9,13 @@ import re
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
-from xcstream import __version__
+from xcstream import __version__, coaxial, login
 from xcstream.input_sources import is_url, checked_url, download, validate_xtream
 from xcstream.input_sources import check_input_cancelled, InputDownloadError, input_failure_kind
 
 from xcstream.custom_slate import validate_video
 from xcstream.setup_paths import setup_path
-from xcstream.source_setup import live_label, guide_label, interface_label, needs_lineup
+from xcstream.source_setup import live_label, guide_label, guide_shown, interface_label, needs_lineup
 
 
 def setup_text(text: str, style: str = '', *, reset: str = '') -> str:
@@ -186,6 +186,7 @@ class Setting:
             number = f'{value / self.scale:g}' if self.decimals is None else f'{value / self.scale:.{self.decimals}f}'
             return number + (f' {self.units(value / self.scale)}' if self.unit else '')
         if self.key == 'upstream_user_agent': return (value if editing else 'Custom') if value else 'Automatic'
+        if self.key == 'player_password' and not value: return 'Made at random'
         return value or ('Default' if self.key in ('log_file', 'buffer_dir') else 'Automatic')
 
     def units(self, number):
@@ -213,6 +214,7 @@ class Setting:
                 raise ValueError(f'Maximum: {self.maximum / self.scale:g} {self.units(self.maximum / self.scale)}'.rstrip() + '.')
             if isinstance(old, int) and not number.is_integer(): raise ValueError('Enter a whole number.')
             return int(number) if isinstance(old, int) else number
+        if self.key == 'player_password': return login.typed(raw)
         if raw == '-': return ''
         if any(ord(c) < 32 or ord(c) == 127 for c in raw): raise ValueError('Control characters are not allowed.')
         if self.path:
@@ -247,7 +249,8 @@ SECTIONS = {
         Setting('m3u_host', 'Advertised Host', 'Address clients use to reach XCstream. - restores Automatic.'),
         Setting('proxy_port', 'Streaming Port', 'Live /watch and /direct listener.', minimum=1, maximum=65535),
         Setting('dashboard_port', 'Dashboard Port', 'Dashboard and generated playlist/guide listener.', minimum=1, maximum=65535),
-        Setting('upstream_user_agent', 'Upstream User-Agent', 'Enter a custom User-Agent. Enter keeps current; - restores default.'),)),
+        Setting('upstream_user_agent', 'Upstream User-Agent', 'Enter a custom User-Agent. Enter keeps current; - restores default.'),
+        Setting('player_password', 'Player Password', login.HELP),)),
     'Logging': ('Operational logs and optional troubleshooting detail.', (
         Setting('log_file', 'Log file path', 'Enter keeps current; - restores the default.', path=True),
         Setting('log_max_bytes', 'Maximum log size', 'Maximum log file size before rotation.', 'MB', 1024**2, 64*1024),
@@ -476,20 +479,22 @@ class SetupSession:
     def summaries(self):
         c = self.candidate
         custom = lambda keys: 'Custom' if self.changed(keys) else 'Default'
-        network = custom(f.key for f in SECTIONS['Network'][1])
+        network = custom(f.key for f in SECTIONS['Network'][1] if not coaxial.sets(c, f.key))
         buffer = custom(f.key for f in SECTIONS['Buffering'][1])
         media = 'Custom' if c.ffmpeg_path or c.ffprobe_path else 'Default'
         slate = 'Custom' if c.custom_slate_video else 'Default'
         logging = custom(f.key for f in SECTIONS['Logging'][1])
         advanced = 'Custom' if 'Custom' in (buffer, media, slate, logging) else 'Default'
-        return dict(Integration=interface_label(c), **{'Guide':guide_label(c),
-                    'Tuners':str(c.available_tuners), 'Network':network, 'Advanced':advanced,
+        return dict(Integration=interface_label(c), **{'Guide':guide_shown(c),
+                    'Tuners':str(coaxial.tuners(c)), 'Network':network, 'Advanced':advanced,
                     'Buffer Storage':buffer, 'Media Tools':media, 'Slate':slate, 'Logging':logging})
 
     def summary_rows(self):
         values = self.summaries()
         rows = [('Integration', values['Integration'])]
         if needs_lineup(self.candidate): rows.append(('Source', live_label(self.candidate)))
+        others = [p['name'] for p in self.candidate.providers]
+        if others: rows.append(('Providers', ', '.join([self.candidate.provider_name or 'Provider 1', *others][:4]) + (f' and {len(others) - 3} more' if len(others) > 3 else '')))
         return rows + [('Guide', values['Guide']), ('Tuner Count', values['Tuners']),
                        ('Network', values['Network']), ('Advanced', values['Advanced'])]
 
@@ -509,8 +514,10 @@ def terminal_setup(config, path: Path, validate, *, input_fn=input, output=print
                    qualify_tools=None, qualify_tool=None, qualify_pair=None,
                    endpoint_host=None, endpoint_urls=None, version=__version__,
                    media_origin=None, verify_source=None, verify_guide=None,
-                   terminal_input=None, terminal_output=None):
-    """Full-screen Setup only. Import its dependency lazily, never on headless startup."""
+                   terminal_input=None, terminal_output=None, others=None, provider='', fresh=None, outcome=None):
+    """`others`: a dict when more providers can be added here. It has the one to open next, or stays empty.
+    `fresh`: the saved settings, when Initial Setup is done again. `outcome` is told whether it was saved.
+    `provider`: the name of the one this is for, if it is not the first. Full-screen Setup only. Import its dependency lazily, never on headless startup."""
     if terminal_input is None and (not sys.stdin.isatty() or not sys.stdout.isatty()
                                    or os.environ.get('TERM') == 'dumb'):
         raise ValueError('Setup requires an interactive terminal (at least 45 columns by 24 rows).')
@@ -525,14 +532,21 @@ def terminal_setup(config, path: Path, validate, *, input_fn=input, output=print
         verify_source=verify_source, verify_guide=verify_guide)
     ui = SetupApplication(session, first_run=first_run, version=version,
         endpoint_urls=endpoint_urls, restart_notice=restart_notice,
-        terminal_input=terminal_input, terminal_output=terminal_output)
+        terminal_input=terminal_input, terminal_output=terminal_output, others=others is not None, provider=provider, fresh=fresh)
     result = ui.run()
+    if outcome is not None: outcome['saved'] = ui.saved
+    if ui.again:
+        others['again'] = True
+        return result
+    if ui.other:
+        others.update(ui.other)
+        return result
     if ui.saved:
         output('✓ Configuration saved')
         output('Media Server URLs')
         for label, url in ui.urls: output(f'{label}: {url}')
         if ui.url_warning: output(ui.url_warning)
-        if first_run and result is None: output('Configuration saved. XCstream not started.')
-    elif result is None:
+        if first_run and fresh is None and result is None: output('Configuration saved. XCstream not started.')
+    elif result is None and fresh is None:
         output('Setup cancelled.')
     return result

@@ -467,11 +467,12 @@ class ValidatedInput:
 
 
 def resolve_input(cfg, kind, directory, validate, warn=lambda message: None, *, verification=False, diagnostics=None,
-                  reuse_validated=False):
+                  reuse_validated=False, wait=False):
     """Validate before atomically replacing a private source cache. Never save
     effective cache paths into the user's configuration. Revalidate LKG on reuse.
     With reuse_validated, a remote input may return a ValidatedInput instead of a
     path. Call current() at consumption time, after any file-settling wait.
+    With wait, what was downloaded stays in use and a failed download is not tried again.
     """
     check_input_cancelled()
     value = cfg.m3u_path if kind == 'm3u' else cfg.xmltv_path
@@ -508,11 +509,11 @@ def resolve_input(cfg, kind, directory, validate, warn=lambda message: None, *, 
         # times a day, and a guide of 200 MB is downloaded as often. After a failure it is asked again then.
         every = SOURCE_INTERVAL if getattr(cfg, 'epg_poll_interval', 120) == 120 else 0
         when, known = _FETCHED.get(destination, (0, None))
-        if known and known == _input_identity(destination) and time.monotonic() - when < every:
+        if known and known == _input_identity(destination) and (wait or time.monotonic() - when < every):
             return destination
         # One that refuses is not asked 720 times a day either. A provider that is only away is back sooner.
         failures, last, denied = _FAILED.get(destination, (0, 0, None))
-        held = denied if every and failures and time.monotonic() - last < min(1800 if input_failure_kind(denied, '') == 'auth' else 600, 50 * 2 ** failures) else None
+        held = denied if failures and (wait or every and time.monotonic() - last < min(1800 if input_failure_kind(denied, '') == 'auth' else 600, 50 * 2 ** failures)) else None
     temporary = None
     metrics = {}
     stage = 'download'

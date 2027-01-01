@@ -5,7 +5,7 @@ Run `python xcstream_main.py --setup` in a terminal. Select with arrows and Ente
 ## Decisions that matter
 
 - **Integration:** Standard M3U starts enabled. HDHomeRun and Direct are independent, initially off. A lineup integration needs a configured source. Direct alone does not.
-- **Source:** select a local M3U, playlist URL or Xtream Codes server and credentials. Authentication verifies the account, not every stream. A catalog can have no usable streams even after successful authentication. Continue Without Verification saves a configured input without claiming success. A missing required source is a different error.
+- **Source:** select a local M3U, playlist URL or Xtream Codes server and credentials. Authentication verifies the account, not every stream. A catalog can have no usable streams even after successful authentication. Continue Without Verification saves a configured input without claiming success. A missing required source is a different error. With [Coaxial](COAXIAL.md) you only type its address and the password of your players there.
 - **Guide:** choose a file, URL, associated provider guide or None. A curated XMLTV file can accompany a remote playlist. Provider IDs must correspond for programme matching. Large inputs can cost time and memory; the size advisory is not rejection.
 - **Media and Slate:** Automatic searches for a usable pair. To override, provide both tools from one release. Choose a readable video if using a custom outage Slate. Compatible prepared assets take precedence; playback does not wait for them.
 - **Tuners and Buffer:** five slots and a 512 MiB wrap target per session by default. Prefer RAM is off. Budget for simultaneous sessions, temporary media, cache and recordings separately. Never point the scratch directory at recordings, application data or provider files.
@@ -30,6 +30,7 @@ The left column uses JSON keys. A dash means no corresponding setting in the run
 | Key | Environment | Default and valid input |
 |---|---|---|
 | `server_host` | `XC_SERVER_HOST` | `0.0.0.0`; local bind address. `::` accepts IPv4 and IPv6 |
+| `player_password` | `XC_PLAYER_PASSWORD` | Made at random, 7 letters and numbers. What players sign in with; `any` accepts every password |
 | `m3u_host` | `XC_M3U_HOST` | Empty: automatic advertised host; use a reachable host, not a URL |
 | `proxy_port` | `XC_PROXY_PORT` | 5004; 1–65535 |
 | `dashboard_port` | `XC_DASHBOARD_PORT` | 5005; 1–65535, different from streaming |
@@ -42,6 +43,9 @@ The left column uses JSON keys. A dash means no corresponding setting in the run
 | `xtream_server` | `XC_XTREAM_SERVER` | Empty; HTTP(S) server URL |
 | `xtream_username` | `XC_XTREAM_USERNAME` | Empty; account name |
 | `xtream_password` | `XC_XTREAM_PASSWORD` | Empty; account password |
+| `coaxial` | `XC_COAXIAL` | Empty; address of [Coaxial](COAXIAL.md), which then gives the server, user name and tuners. The variable is for the first provider only, and comes before the other source settings |
+| `xtream_password` with `coaxial` | `XC_COAXIAL_PASSWORD` | Empty; the password of players in Coaxial |
+| `coaxial_provider`, `coaxial_tuners` | — | What Coaxial said last; do not edit |
 | `epg_source` | `XC_EPG_SOURCE` | `auto`, `xmltv`, `xtream` or `none` |
 | `xmltv_path` | `XC_XML_PATH` | Empty; XMLTV file or HTTP(S) URL |
 | `xtream_epg_enabled` | `XC_XTREAM_EPG_ENABLED` | false; provider guide in auto mode without an XMLTV path |
@@ -84,6 +88,7 @@ Leave these values at their defaults unless diagnosing a specific condition. Che
 | `cornered_reprobe` | — | 60; ≥1, retry unknown codec identification |
 | `stream_map_timeout` | — | 15; ≥1 |
 | `ffprobe_min_bytes` | — | 500000 bytes; ≥1 |
+| `provider_name`, `providers` | — | Empty; [several providers](PROVIDERS.md) |
 | `epg_poll_interval` | `XC_EPG_POLL_INTERVAL` | 120; ≥5 seconds (Setup displays minutes). At 120 a remote lineup or guide is downloaded once an hour, and sooner after a failure: after 2 minutes at first, then less often, up to 10 minutes, or 30 when the login was refused. Any other value is the time between downloads |
 | `epg_parse_deadline` | `XC_EPG_PARSE_DEADLINE` | 300; ≥1, runtime XMLTV parsing. A saved 30, the earlier default, counts as 300 |
 | `epg_stop_title_grace_secs` | — | 15; ≥0, stop message only |

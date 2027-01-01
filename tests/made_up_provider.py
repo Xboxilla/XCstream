@@ -157,26 +157,33 @@ class Answer(http.server.BaseHTTPRequestHandler):
 @unittest.skipUnless(FFMPEG, "needs FFmpeg")
 class Program:
     TUNERS = 2
+    RUN = [sys.executable, "-B", str(ROOT / "xcstream_main.py")]
+    ENV = {}
+    READY = "/epg.xml"   # what answers when it is up
 
     @classmethod
     def setUpClass(cls):
-        cls.dir = Path(tempfile.mkdtemp(prefix="xcstream-players-"))
+        cls.dir = Path(tempfile.mkdtemp(prefix="xcstream-players-")).resolve()   # on a Mac it has two names
         live = subprocess.run([FFMPEG, "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25", "-f", "lavfi", "-i", "sine=r=48000",
                                "-f", "lavfi", "-i", "sine=f=880:r=48000", "-map", "0:v", "-map", "1:a", "-map", "2:a", "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=spa",
                                "-t", "60", "-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-pix_fmt", "yuv420p", "-b:v", "1M", "-minrate", "1M", "-maxrate", "1M",
                                "-bufsize", "1M", "-nal-hrd", "cbr", "-c:a", "aac", "-f", "mpegts", "pipe:1"], capture_output=True, check=True).stdout
         cls.provider, cls.port, cls.web = Provider(live), free_port(), free_port()
         config, env = cls.dir / "XCstream.json", {"HOME": str(cls.dir), "PATH": os.environ["PATH"], "TMPDIR": str(cls.dir), "LANG": "C.UTF-8"}
-        run = [sys.executable, "-B", str(ROOT / "xcstream_main.py")]
-        subprocess.run([*run, "--generate-config", str(config)], env=env, check=True, capture_output=True)
+        subprocess.run([*cls.RUN, "--generate-config", str(config)], env=env, check=True, capture_output=True)
         d = json.loads(config.read_text())
         d.update(proxy_port=cls.port, dashboard_port=cls.web, available_tuners=cls.TUNERS, buffer_dir=str(cls.dir / "buffer"), log_file=str(cls.dir / "log"),
                  ffmpeg_path=FFMPEG, ffprobe_path=shutil.which("ffprobe"), min_serve_bytes=65536, hdhomerun_enabled=True, **cls.source())
         config.write_text(json.dumps(d))
-        cls.program = subprocess.Popen([*run, "--headless", "--config", str(config)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        cls.start()
+
+    @classmethod
+    def start(cls):
+        env = {"HOME": str(cls.dir), "PATH": os.environ["PATH"], "TMPDIR": str(cls.dir), "LANG": "C.UTF-8", "TZ": "UTC", "XC_PLAYER_PASSWORD": "any", **cls.ENV}
+        cls.program = subprocess.Popen([*cls.RUN, "--headless", "--config", str(cls.dir / "XCstream.json")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
         for _ in range(300):
             try:
-                if cls.get("/epg.xml")[0] == 200:
+                if cls.get(cls.READY)[0] == 200:
                     return
             except OSError:
                 pass

@@ -1,4 +1,5 @@
 """Shared source/guide/interface labels and compatibility; no runtime ownership."""
+from xcstream import coaxial
 from xcstream.input_sources import validate_xtream, live_source, has_guide, is_url
 
 
@@ -10,6 +11,7 @@ def live_label(cfg):
     try: selected = live_source(cfg)
     except ValueError: return 'Not Configured'
     if selected == 'm3u': return 'URL' if is_url(cfg.m3u_path) else 'File'
+    if coaxial.used(cfg): return 'Coaxial'
     return 'Xtream Codes' if selected == 'xtream' else 'Not Configured'
 
 
@@ -18,6 +20,12 @@ def guide_label(cfg):
     if cfg.epg_source == 'xtream': return 'Xtream Codes'
     if cfg.xmltv_path: return 'URL' if is_url(cfg.xmltv_path) else 'File'
     return 'Xtream Codes'
+
+
+def guide_shown(cfg):
+    """The name of the guide on the screen. The provider's comes the way its channels do."""
+    label = guide_label(cfg)
+    return 'Coaxial' if label == 'Xtream Codes' and cfg.coaxial else label
 
 
 def provider_guide_compatible(cfg):

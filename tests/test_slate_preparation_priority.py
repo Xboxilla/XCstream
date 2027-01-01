@@ -41,10 +41,10 @@ class SlatePriority(unittest.TestCase):
                                   height=2160 if w>=3000 else 1080) for w in (1920,1280,2560,3200,3840)]
                 cache.request(profiles[0],context='T1'); self.assertTrue(entered.wait(1))
                 for i,p in enumerate(profiles[1:],2): cache.request(p,context=f'T{i}')
-                started=time.monotonic()
+                started=time.thread_time()  # what it takes itself, not what else the computer does
                 for _ in range(100):
                     for p in profiles: self.assertIsNone(cache.select(p))
-                self.assertLess(time.monotonic()-started,.5)
+                self.assertLess(time.thread_time()-started,.5)
                 release.set(); self.wait(lambda:len(ready)==10)
                 self.assertEqual([kind for kind,_,_ in order],['default']*5+['custom']*5)
                 self.assertEqual(maximum,1)

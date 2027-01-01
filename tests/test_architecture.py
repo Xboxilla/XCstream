@@ -503,9 +503,11 @@ class EntryContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             snapshot = Path(temp_dir) / "XCstream.xml"
             snapshot.write_text(xml, encoding="utf-8")
-            with patch.object(self.module["time"], "time", return_value=1050.0):
+            # The program puts a new index in its own globals. self.module is a copy, which has an earlier one.
+            program = engine._refresh_display_index.__globals__
+            with patch.dict(program), patch.object(self.module["time"], "time", return_value=1050.0):
                 self.assertEqual(engine._refresh_display_index(snapshot), 2)
-        entries = self.module["CURRENT_EPG"]["77"]
+                entries = program["CURRENT_EPG"]["77"]
         self.assertTrue(next(item for item in entries if item["live"])["live"])
 
     def test_current_programme_cache_expires_at_an_overlapping_start(self) -> None:

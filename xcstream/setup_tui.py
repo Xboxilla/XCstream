@@ -10,9 +10,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
-from xcstream import __version__
+from xcstream import __version__, coaxial, frontdoor, login, providers
+import json
 import textwrap
 import threading
+import time
 
 from prompt_toolkit.application import Application
 from prompt_toolkit.filters import Condition
@@ -23,7 +25,7 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import TextArea
 
 from xcstream.setup import SECTIONS, MENU, BUFFER_SIZE, STORAGE_PATH, TOOLS, media_correction, GuideVerificationError, verification_failure_message, setup_validation_message
-from xcstream.source_setup import (needs_lineup, live_label, guide_label,
+from xcstream.source_setup import (needs_lineup, live_label, guide_label, guide_shown,
                                    provider_guide_compatible, source_key, source_status, same_source_configuration)
 from xcstream.input_sources import is_url, validate_xtream, LARGE_GUIDE_BYTES, LARGE_PLAYLIST_BYTES, LARGE_CATALOG_BYTES
 from xcstream.input_sources import input_check_scope, InputCheckCancelled, CatalogCheck
@@ -68,11 +70,14 @@ def failover_status(cfg, method):
 DESCRIPTIONS = {
     'Integration': 'Configure how XCstream connects to external systems.',
     'Failover': 'Configure upstream failover.',
+    'Providers': 'Each provider has its own source, guide and tuners. In the terminal, press its number or an arrow key.',
+    'Provider': 'Settings opens the Setup of this provider.',
     'XCstream Failover': 'Configure backup sources in failover priority order.',
     'Backup': 'Configure a backup source.',
     'Backup Source': 'Choose where XCstream gets its backup channels.',
     'Source': 'Choose where XCstream gets its channel lineup.',
-    'Guide': 'Optional programme information for connected clients.',
+    'Coaxial': 'Coaxial has more than one provider. Choose the one for this tab.',
+    'Guide': 'Where the TV guide comes from. Choose None if another app, such as a playlist manager, has it.',
     'Tuners': SECTIONS['Tuners'][0],
     'Network': 'Addresses and ports used by media servers and browsers.',
     'Buffer Storage': SECTIONS['Buffering'][0],
@@ -83,6 +88,7 @@ DESCRIPTIONS = {
 HELP = {
     'buffer_dir': 'Directory for disk buffering.',
     'm3u_host': 'Address or hostname clients use to reach XCstream.',
+    'player_password': login.HELP,
     'upstream_user_agent': 'Optional User-Agent sent to providers.',
     'log_file': 'Location of the XCstream disk log.',
     'ffmpeg_path': 'FFmpeg executable.',
@@ -115,7 +121,17 @@ class SetupApplication:
     """One application and one screen stack for both Setup entry experiences."""
     def __init__(self, session, *, first_run=False, version=__version__,
                  endpoint_urls=None, restart_notice=False,
-                 terminal_input=None, terminal_output=None):
+                 terminal_input=None, terminal_output=None, others=False, provider='', fresh=None):
+        self.fresh = fresh          # the settings to go back to, when Initial Setup is done again
+        self.again = False          # Initial Setup was chosen
+        self.others, self.other, self.provider = others, None, provider
+        if provider: self.header_title = 'XCstream Setup · ' + provider
+        self._provider = 0
+        self._saves_too = None
+        self._coaxial = None        # its answer and the password, to choose a provider
+        self._coaxial_hls = []      # names of those that send HLS
+        self._refused = None        # a login that was typed for it, and refused
+        self._from_coaxial = {}     # folder of a provider that is added when this is saved -> its source and tuners
         self.session = session
         self.initial = first_run
         self.version = version
@@ -124,7 +140,7 @@ class SetupApplication:
         self.screen = Screen('Integration' if first_run else 'Setup', guided=first_run)
         self.parents = []
         self.editor = None
-        self.message = ''
+        self.message = '' if fresh is None else 'Your present settings stay as they are until you save at the end. Press Q to leave at any time.'
         self.warning = False
         self.saved = False
         self.urls = []
@@ -234,6 +250,8 @@ class SetupApplication:
         if self.saved:
             # A saved first-run configuration is not a cancelled configuration.
             self.app.exit(result=None)
+        elif self.initial and self.fresh is None:
+            self.say('There are no settings yet, so finish this first. Ctrl+C ends XCstream.')
         elif self.cfg != self.session.original:
             if self.screen.name != 'Discard changes?': self.push('Discard changes?')
         else:
@@ -319,7 +337,16 @@ class SetupApplication:
         c, name = self.cfg, self.screen.name
         if name == 'Setup':
             values = self.session.summaries()
-            return [(label, values[label], label) for label in MENU]
+            rows = [(label, values[label], label) for label in MENU]
+            return rows + ([('Providers', str(len(c.providers) + 1), 'Providers')] +[('Initial Setup', '', 'again')] if self.others else [])
+        if name == 'Providers':
+            rows = [(c.provider_name or 'Provider 1', 'These settings', 0)]
+            rows += [(p['name'], '' if providers.settings(self.session.path, p['folder']).is_file() else 'Not set up', i)
+                     for i, p in enumerate(c.providers, 1)]
+            return rows + ([('Add Provider', '', 'add')] if len(rows) < providers.MOST else [])
+        if name == 'Provider':
+            return [('Name', c.providers[self._provider - 1]['name'], 'name'), ('Settings', '', 'settings'), ('Remove', '', 'remove')]
+        if name == 'Network' and self.provider: return frontdoor.network_rows(c)
         if name == 'Integration':
             rows = [(label, 'ON' if getattr(c,key) else 'OFF', key) for label,key in
                     (('M3U','standard_m3u_enabled'),('Direct','direct_enabled'),('HDHomeRun','hdhomerun_enabled'))]
@@ -361,12 +388,14 @@ class SetupApplication:
             cfg = self._reconcile if self._reconcile is not None and not live else c
             if name == 'Backup Source':
                 cfg = failover.backup_config(c, self._backup)
-            choices = ('Xtream Codes','File','URL') if live else (
+            choices = ('Xtream Codes','File','URL') + (('Coaxial',) if name == 'Source' else ()) if live else (
                 (('Xtream Codes',) if provider_guide_compatible(cfg) else ()) + ('File','URL','None'))
             current = live_label(cfg) if live else guide_label(cfg)
-            return [(label, '✓' if label == current else '', label) for label in choices]
+            return [('Coaxial' if name == 'Guide' and label == 'Xtream Codes' and cfg.coaxial else label, '✓' if label == current else '', label) for label in choices]
+        if name == 'Coaxial':
+            return [(p.name, '✓' if coaxial.used(c) and p == self._coaxial[0].of(vars(c)) else '', p) for p in self._coaxial[0].providers]
         if name in ('Tuners','Network','Logging'):
-            return [(f.label, ('Custom' if getattr(c,f.key) else 'Default') if f.path
+            return [(f.label, (str(coaxial.tuners(c)) if f.key == 'available_tuners' else 'Automatic') + ' · Set in Coaxial' if coaxial.sets(c, f.key) else ('Custom' if getattr(c,f.key) else 'Default') if f.path
                      else f.display(c), f) for f in SECTIONS[name][1]
                     if f.key != 'event_consolidation_minutes' or c.recent_events_consolidation]
         if name == 'Advanced':
@@ -406,8 +435,24 @@ class SetupApplication:
         if name == 'Discard changes?':
             if action == 'quit': self.app.exit(result=None)
             else: self.pop()
+        elif name == 'Setup' and action == 'again':
+            if self.cfg != self.session.original: raise ValueError('Save your changes first, or quit without saving.')
+            self.again = True
+            self.app.exit(result=None)
         elif name in ('Setup','Advanced'):
             self.push(action)
+        elif name == 'Providers':
+            self._provider = action
+            if action in (0, 'add'): self.provider_editor()
+            else: self.push('Provider')
+        elif name == 'Provider':
+            spec = self.cfg.providers[self._provider - 1]
+            if action == 'name': self.provider_editor()
+            elif action == 'settings': await self.open_provider(self.cfg, spec)
+            else:
+                self.session.candidate = replace(self.cfg, providers=[p for p in self.cfg.providers if p is not spec])
+                self.pop()
+                self.say(f"{spec['name']} is removed when you save. Its settings stay in providers/{spec['folder']}.")
         elif name == 'Integration':
             if action in ('Source','Failover'): self.push(action)
             else: setattr(self.cfg,action,not getattr(self.cfg,action)); self.say()
@@ -451,6 +496,8 @@ class SetupApplication:
                 self.backup_editor(action, label)
         elif name in ('Source','Backup Source','Guide'):
             await self.select_source(action, live=name != 'Guide')
+        elif name == 'Coaxial':
+            await self.use_coaxial(*self._coaxial, action)
         elif name == 'Source unavailable':
             trial = self._pending_source
             if action == 0: await self.verify_lineup(trial, retry=True)
@@ -474,7 +521,9 @@ class SetupApplication:
                                  'Choose a video up to 10 seconds long.'))
         else:
             field = action
-            if isinstance(getattr(self.cfg,field.key),bool):
+            if coaxial.sets(self.cfg, field.key):
+                self.say(coaxial.THERE)
+            elif isinstance(getattr(self.cfg,field.key),bool):
                 setattr(self.cfg,field.key,not getattr(self.cfg,field.key)); self.say()
             else:
                 async def apply(raw):
@@ -535,6 +584,131 @@ class SetupApplication:
         self._backup = spec
         self.close_editor()
 
+    def provider_editor(self):
+        which, listed = self._provider, self.cfg.providers
+        current = '' if which == 'add' else listed[which - 1]['name'] if which else self.cfg.provider_name
+        async def apply(raw):
+            name = providers.clean_name(raw or current)
+            if name.casefold() in [p['name'].casefold() for i, p in enumerate(listed, 1) if i != which] + (
+                    [self.cfg.provider_name.casefold()] if which else []):
+                raise ValueError('Another provider has this name.')
+            if which == 'add':
+                spec = dict(name=name, folder=self.new_folder(name, listed))
+                await self.open_provider(replace(self.cfg, providers=[*listed, spec]), spec)
+                return
+            self.session.candidate = (replace(self.cfg, providers=[dict(p, name=name) if i == which else p for i, p in enumerate(listed, 1)])
+                                      if which else replace(self.cfg, provider_name=name))
+            self.close_editor()
+        self.edit(Editor('Provider', 'Name', current, apply, 'The name on its tab in the terminal.'))
+
+    async def open_provider(self, trial, spec):
+        """It has settings of its own, so these are saved first and its Setup opens."""
+        if self.cfg != self.session.original and self._saves_too != self.cfg:
+            self._saves_too = replace(self.cfg)
+            raise ValueError('Your other changes are saved too. Press Enter again to go on.')
+        await self.work('Validating configuration...', lambda: self.session.validate_save(trial))
+        self.commit(trial)
+        self.other = spec
+        self.app.exit(result=trial)
+
+    def new_folder(self, name, listed):
+        # Not one of a provider that was to be added from Coaxial either: its settings would come with it.
+        return providers.new_folder(name, self.session.path, [*listed, *(dict(folder=f) for f in self._from_coaxial)], self.fresh is not None)
+
+    def commit(self, trial):
+        """Those added from Coaxial have all they need, so their settings are written now. An error saves nothing."""
+        for spec in trial.providers:
+            if spec['folder'] in self._from_coaxial:
+                made = replace(providers.new_settings(trial, self.session.path, spec['folder']), **self._from_coaxial[spec['folder']])
+                providers.make_home(self.session.path, spec['folder'])
+                made.write_to(providers.settings(self.session.path, spec['folder']))
+        # A new password is for all that are at this Coaxial. Their files have it, because each signs in for itself.
+        if coaxial.used(trial) and not self.provider and trial.xtream_password != self.session.original.xtream_password:
+            for spec in trial.providers:
+                path, theirs = providers.settings(self.session.path, spec['folder']), self.source_of(spec)
+                if theirs.get('coaxial') == trial.coaxial and theirs.get('xtream_password') != trial.xtream_password:
+                    replace(type(trial).load(str(path), strict=True, environment=False), xtream_password=trial.xtream_password).write_to(path, preserve_unknown=True)
+        self.session.commit(trial)
+        self._from_coaxial.clear()
+
+    def start_over(self, trial):
+        """Saves what Initial Setup made in place of the settings from before. These stay beside the new ones. Their
+        folders are used again, so that a provider with the same name keeps its user name."""
+        stamp, moved = time.strftime('.bak-%Y%m%d-%H%M%S'), []
+        try:
+            for path in (self.session.path, *(providers.settings(self.session.path, p['folder']) for p in self.fresh.providers)):
+                if path.is_file():
+                    path.replace(path.with_name(path.name + stamp))
+                    moved.append(path)
+            self.commit(trial)
+        except BaseException:
+            for path in moved: path.with_name(path.name + stamp).replace(path)
+            raise
+
+    def coaxial_editor(self):
+        current = self.cfg.coaxial
+        async def apply(raw):
+            where = coaxial.address(raw.strip() or current)
+            self.coaxial_password_editor(await self.work('Asking Coaxial...', lambda: coaxial.ask(where)))
+        self.edit(Editor('Source Coaxial', 'Address', current, apply, coaxial.TYPE_IT))
+
+    def coaxial_password_editor(self, answer):
+        known = self.cfg.xtream_password if coaxial.used(self.cfg) else ''
+        async def apply(raw):
+            word = self.session.credential(self.cfg, 'xtream_password', raw.strip() or known or ' ').xtream_password
+            if not word.strip(): raise ValueError('Enter a password.')
+            if self.provider and len(answer.providers) > 1:
+                self._coaxial = answer, word
+                self.close_editor()
+                self.push('Coaxial')
+                return
+            await self.use_coaxial(answer, word)
+        self.edit(Editor('Source Coaxial', 'Coaxial player password', '', apply, coaxial.PASSWORD, secret=True, previous=self.coaxial_editor))
+
+    async def use_coaxial(self, answer, word, chosen=None):
+        """`chosen`: in the Setup of another provider. In that of the first, all that Coaxial has are used."""
+        cfg, others = self.cfg, {} if self.provider else {spec['folder']: answer.of(self.source_of(spec)) for spec in self.cfg.providers}
+        p = chosen or answer.of(vars(cfg), {o.name for o in others.values() if o}) or next((p for p in answer.providers if p not in others.values()), None)
+        if p is None: raise ValueError('The providers of Coaxial are all here already.')
+        trial = replace(cfg, **answer.fields(p, word))
+        if cfg.epg_source != 'none' and not cfg.xmltv_path:   # as with a login of its own; None that was chosen stays
+            trial.epg_source, trial.xtream_epg_enabled = 'xtream', True
+        if not self.provider:
+            listed = list(cfg.providers)
+            def unused(name):   # two with one name cannot be told apart
+                names, n, new = {trial.provider_name.casefold(), *(s['name'].casefold() for s in listed)}, 1, name
+                while new.casefold() in names:
+                    n += 1
+                    new = f'{name[:37]} {n}'
+                return new
+            if cfg.provider_name in ('', cfg.coaxial_provider):   # one that was typed stays
+                trial.provider_name = ''
+                trial.provider_name = unused(p.name)
+            for other in answer.providers:
+                if other == p or other in others.values() or len(listed) + 1 >= providers.MOST: continue
+                name = unused(other.name)
+                spec = dict(name=name, folder=self.new_folder(name, listed))
+                self._from_coaxial[spec['folder']] = dict(answer.fields(other, word), epg_source='none' if trial.epg_source == 'none' else 'xtream', xtream_epg_enabled=trial.epg_source != 'none', provider_name=name)
+                listed.append(spec)
+            trial.providers = listed
+        self._coaxial_hls = [q.name for q in ([p] if self.provider else answer.providers) if q.live_tv == 'hls']
+        await self.verify_lineup(trial)
+
+    def source_of(self, spec):
+        """The settings of another provider, or what they will be."""
+        try:
+            found = self._from_coaxial.get(spec['folder']) or json.loads(
+                providers.settings(self.session.path, spec['folder']).read_text(encoding='utf-8'))
+            return found if isinstance(found, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def coaxial_notice(self, trial):
+        if not coaxial.used(trial): return ''
+        names = [] if self.provider else [trial.provider_name or trial.coaxial_provider, *(p['name'] for p in trial.providers)]
+        return ' '.join(filter(None, ('Providers: ' + ', '.join(names) + '.' if len(names) > 1 else '',
+            "On Coaxial's page, set live TV to MPEG-TS: " + ', '.join(self._coaxial_hls) + '.' if self._coaxial_hls else '')))
+
     def backup_editor(self, key, label):
         current = self._backup[key]
         async def apply(raw):
@@ -559,6 +733,9 @@ class SetupApplication:
         trial=replace(self._reconcile if self._reconcile is not None and not live else self.cfg)
         if self.screen.name == 'Backup Source':
             trial=failover.backup_config(self.cfg, self._backup)
+        if live and selected=='Coaxial':
+            self.coaxial_editor(); return
+        if live and trial.coaxial: trial=replace(trial,**coaxial.LEFT)  # not its login under another name
         if live and selected=='Xtream Codes':
             trial.live_source='xtream'; self.credential_editor(trial,0); return
         if not live and selected=='None':
@@ -611,12 +788,18 @@ class SetupApplication:
                 self.say(verification_failure_message(exc), True)
                 return
             key = source_key(trial)
+            # The password is the only thing that was typed, so it can be typed again. The same once more goes on to the choices below.
+            denied = getattr(exc, 'kind', '') == 'auth' or getattr(exc, 'status', None) in (401, 403)
+            if self.editor and coaxial.used(trial) and key != self._refused and denied:
+                self._refused = key
+                self.say(coaxial.REFUSED, True)
+                return
             if trial.live_source == 'xtream' or key != source_key(self.cfg) or key not in self.session.verification:
                 self.session.verification[key]='Unavailable'
             self.close_editor()
             self._pending_source=trial
             if not retry: self.push('Source unavailable')
-            self.say(verification_failure_message(exc),True)
+            self.say(' '.join(filter(None,(verification_failure_message(exc),'' if not coaxial.used(trial) else coaxial.REFUSED if denied else coaxial.VPN))),True)
             return
         if backup:
             notice = failover.duplicate_notice(self.cfg, trial, self._backup_index)
@@ -664,6 +847,7 @@ class SetupApplication:
 
     async def accept_source(self, trial, *, playlist_size=None):
         self._pending_source=None
+        if self.screen.name=='Coaxial': self.pop()
         catalog_notice = primary_notice = ''
         if isinstance(playlist_size, CatalogCheck):
             playlist_size, catalog_notice, primary_notice = playlist_size
@@ -672,7 +856,7 @@ class SetupApplication:
         advisory = ''
         guide_error = ''
         guide_size = 0
-        if trial.live_source=='xtream' and automatic:
+        if trial.live_source=='xtream' and automatic and not trial.coaxial:
             # The intended automatic selection is independent of availability.
             # A failed/bypassed check must not silently convert it to None.
             trial.epg_source='xtream'; trial.xtream_epg_enabled=True
@@ -695,6 +879,8 @@ class SetupApplication:
         duplicate = failover.duplicate_notice(self.cfg, trial)
         if duplicate:
             advisory = ' '.join(filter(None, (duplicate, advisory or guide_error)))
+        notice = self.coaxial_notice(trial)
+        if notice: message, advisory = message+'. '+notice, advisory and advisory+' '+notice
         self.session.candidate=trial
         self.say(advisory or message, bool(advisory) or bool(guide_error) or source_status(trial,self.session.verification)!='Verified')
 
@@ -717,7 +903,7 @@ class SetupApplication:
             self._reconcile=None; self.pop()
         verified = size is not None or (guide_label(trial)=='Xtream Codes' and self.guide_result(trial) is True)
         advisory = self.large_guide_advisory(trial, size) if verified else ''
-        self.say(advisory or ('Guide: Verified' if verified else 'Guide: '+guide_label(trial)), bool(advisory))
+        self.say(advisory or ('Guide: Verified' if verified else 'Guide: '+guide_shown(trial)), bool(advisory))
 
     def media_editor(self, trial, index):
         field=TOOLS[index]
@@ -770,7 +956,7 @@ class SetupApplication:
     async def save(self):
         trial=replace(self.cfg)
         await self.work('Validating configuration...',lambda:self.session.validate_save(trial))
-        self.session.commit(trial)  # Existing atomic persistence, never in a worker.
+        (self.start_over if self.fresh is not None else self.commit)(trial)  # Existing atomic persistence, never in a worker.
         self.saved=True
         self.parents.clear()
         self.screen=Screen('Setup Complete')
@@ -785,7 +971,7 @@ class SetupApplication:
 
     async def leave(self, seconds=20):
         """Nothing is left to do here, so it goes on by itself. Any other key stays."""
-        what='XCstream starts' if self.initial else 'Setup closes'
+        what='Setup goes on' if self.provider else 'XCstream starts' if self.initial and self.fresh is None else 'Setup closes'
         for left in range(seconds,0,-1):
             if not self.leaves or self.screen.name!='Setup Complete': return
             self.say(f'{what} by itself in {left} seconds. Press any other key to stay here.')
@@ -830,7 +1016,7 @@ class SetupApplication:
         for key in ('s','S'):
             @keys.add(key,filter=root)
             def save(_): self.push('Configuration Summary')
-        quit_root=Condition(lambda:not self.initial and self.screen.name=='Setup'
+        quit_root=Condition(lambda:(self.screen.name=='Setup' if not self.initial else self.fresh is not None and not self.saved and self.screen.name!='Discard changes?')
                             and self.editor is None and not self.busy)
         for key in ('q','Q'):
             @keys.add(key,filter=quit_root)
@@ -867,8 +1053,12 @@ class SetupApplication:
         line(title.upper(),'heading'); line('─'*min(width,cells(title)),'border'); line()
         description=self.editor.help if self.editor else DESCRIPTIONS.get(self.screen.name,'')
         # Text entry and menu navigation instructions live only in the footer.
+        links=[]
+        if self.provider and self.screen.name=='Network' and not self.editor:
+            description=frontdoor.NETWORK[self.cfg.own_ports]
+            links=[f'{label}: {text}' for label,text in self.endpoint_urls(self.cfg)] if self.endpoint_urls else []
         if description:
-            for part in textwrap.wrap(safe_text(description),width): line(part,'secondary')
+            for part in textwrap.wrap(safe_text(description),width)+links: line(part,'secondary')
             line()
         if self.editor:
             field=self.editor
@@ -884,16 +1074,24 @@ class SetupApplication:
             for label,url in self.urls:
                 line(label+': '+url)
             if self.url_warning: line(self.url_warning,'warning')
+            elif any(label=='Xtream server' for label,_ in self.urls):
+                line(); line('You can see these again at any time: press I while XCstream runs.','secondary')
             if self.restart_notice:
                 line(); line('Changes apply on the next launch. No running instance was restarted.','secondary')
         else:
             entries=self.entries()
             self.screen.selected=min(self.screen.selected,max(0,len(entries)-1))
             longest=max((cells(row[0]) for row in entries),default=0)
-            for index,(label,value,_) in enumerate(entries):
+            # A long list, of providers, moves with the selected row.
+            rows=self.size()[1]-4-self.footer_height()-self.status_height()-sum(text=='\n' for _,text in out)-1
+            first,last=0,len(entries)
+            if last>rows>0:
+                first=min(max(0,self.screen.selected-rows//2),last-rows); last=first+rows
+            for index,(label,value,_) in list(enumerate(entries))[first:last]:
                 spacing=' '*max(2,longest-cells(label)+2)
                 text=clip(f'{index+1}  {label}{spacing}{value}',width)
                 line(text,'selected' if index==self.screen.selected else ('current' if value=='✓' else 'normal'))
+            if last-first<len(entries): line(f'{first+1} to {last} of {len(entries)}','secondary')
         return out
 
     def contextual_status(self):
@@ -909,6 +1107,8 @@ class SetupApplication:
                     and (self.initial or not same_source_configuration(self.cfg, self.session.original))):
                 return 'Source: Not Verified. Channels may be unavailable.', True
             return '', False
+        if self.screen.name == 'Tuners' and coaxial.used(self.cfg) and not self.cfg.coaxial_tuners:
+            return 'Coaxial has no number of connections for this provider. Set it there, and it counts here too.', False
         if not self.editor and self.screen.name == 'Guide':
             notices=[]
             if guide_label(self.cfg)=='Xtream Codes':
@@ -933,17 +1133,18 @@ class SetupApplication:
     def footer_parts(self):
         if self.busy and self.check_cancel is not None and self.check_cancel.is_set(): return ['Canceling...']
         if self.too_small():
-            return ['Q Quit'] if not self.initial and self.screen.name=='Setup' else [
-                'Esc Exit' if self.initial and not self.parents and not self.editor else 'Esc Back']
+            return ['Q Quit'] if self.initial and self.fresh is not None or not self.initial and self.screen.name=='Setup' else [] if self.initial and not self.parents and not self.editor else ['Esc Back']
         if self.busy: return ['Esc Cancel check']
         if self.editor:
             return ['Enter Apply']+(['- Default'] if self.editor.reset else [])+['Esc Back']
         if self.screen.name=='Configuration Summary': return ['Enter Save','Esc Back']
-        if self.screen.name=='Setup Complete': return ['Enter Launch XCstream' if self.initial else 'Enter Exit']
+        if self.screen.name=='Setup Complete': return ['Enter Back to Setup' if self.provider else 'Enter Launch XCstream' if self.initial and self.fresh is None else 'Enter Exit']
         if self.screen.name=='Setup': return ['↑↓ Navigate','Enter Select','S Save','Q Quit']
         parts=['↑↓ Navigate','Enter Select']
         if self.screen.guided: parts.append('Space Continue')
-        return parts+['Esc Exit' if self.initial and not self.parents else 'Esc Back']
+        if self.parents: parts.append('Esc Back')
+        # Without settings there is nothing to go back to.
+        return parts+(['Q Quit'] if self.initial and self.fresh is not None and self.screen.name!='Discard changes?' else [])
 
     def footer_lines(self):
         width=max(12,self.content_width())

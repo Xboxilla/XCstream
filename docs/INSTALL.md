@@ -33,7 +33,7 @@ On Windows, create the environment with `py -3.14 -m venv .venv`, then use `.ven
 
 ## First launch and services
 
-Interactive launch without a valid configuration opens Initial Setup. Use `python xcstream_main.py --setup` to edit and exit. Use `--config PATH` consistently when keeping JSON elsewhere. Protect the file, backups and working directory. Before upgrading, back up your installation and configuration. The previous source command `python XCstream_v0.9.13-beta.py` is a forwarding launcher, not an old engine.
+Interactive launch without a valid configuration opens Initial Setup. To do it again later, choose **Initial Setup** in Setup, or start with `--initial-setup`. Nothing changes until you save at its end, and `Q` leaves it. The settings from before stay beside the new ones as `XCstream.json.bak-DATE`. Use `python xcstream_main.py --setup` to edit and exit. Use `--config PATH` consistently when keeping JSON elsewhere. Protect the file, backups and working directory. Before upgrading, back up your installation and configuration. The previous source command `python XCstream_v0.9.13-beta.py` is a forwarding launcher, not an old engine.
 
 For a service, first configure interactively and then run:
 

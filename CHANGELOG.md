@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added Coaxial as a source: type its address and player password, and its providers and their number of connections are used. See [Coaxial](docs/COAXIAL.md).
+- Added more than one provider in one XCstream, each with its own source, guide and tuners, and a tab for each in the terminal. See [several providers](docs/PROVIDERS.md).
+- All providers are at the same address and ports. The user name chooses the provider. See [in your player](docs/PROVIDERS.md#in-your-player).
 - A provider that answers a channel with text, an HLS list or a very short stream is no longer asked for it thousands of times a second. FFmpeg does not reconnect by itself. XCstream opens a source again at once when it ended after 10 seconds or more, else with its usual waits.
 - No video is lost any more when the ring buffer starts over: the writer waits for the reader, for 2 seconds at most.
 - A source that plays one file after another goes on without a pause, or after 1 to 2 seconds if the provider sends nothing ahead.
@@ -13,7 +16,7 @@
 - Added movies, episodes and catch-up, passed straight from the provider to the player with skipping. Each takes a tuner and has one connection to the provider, never two. See [integrations](docs/INTEGRATIONS.md#xtream-players).
 - Added an Xtream login for players, for an Xtream or an M3U source, on both ports.
 - Everyone who watches the same lineup channel shares one tuner and one provider connection. This includes HDHomeRun. Direct is unchanged. A player that comes back at once, or changes the channel, does not open a second connection.
-- Added terminal pages for live (`L`), VOD (`V`) and catch-up (`C`).
+- Added terminal pages for live (`L`), VOD (`V`), catch-up (`C`) and login info (`I`).
 - The playlist has the provider's own channel numbers and guide IDs, without `xc-`, and the names of Xtream groups. `/watch/xc-…` works as before. Channels of an M3U without a number or guide ID keep their ID when the list changes. **Those IDs change once.**
 - The playlist has catch-up tags, and movies that play as movies. Commas and single quotes in M3U attributes are read.
 - A downloaded lineup in which no channel has an address, only text such as "Account expired", no longer replaces the last good one.

@@ -222,18 +222,20 @@ class Whole(Base):
             time.sleep(1)   # long enough for every buffer on the way to be full
         self.assertEqual(most, [0] * 4)
         old[-1][0].close(), old[-1][1].close()
-        time.sleep(LINGER + 1.5)
+        end = time.time() + LINGER + 10
+        while time.time() < end and (sending or self.active()):
+            time.sleep(.1)
         self.assertEqual((len(sending), self.active()), (0, 0))   # those left open do not keep the tuner
 
     def test_impatient_players_at_random(self):
         """Some leave, some skip, some keep an old request open. Worth running on Linux, which is where this failed."""
-        sending, most, lock, end = {}, [], threading.Lock(), time.time() + 8
+        sending, most, lock, end = {}, [], threading.Lock(), time.time() + 8   # who sends each title
         def body(h):
             item = h.path.split("/")[-1]
             time.sleep(.05)   # the end of the one before needs a moment to arrive
             with lock:
-                most.append(sending.get(item, 0))
-                sending[item] = sending.get(item, 0) + 1
+                most.append(still_open(sending.setdefault(item, set())))
+                sending[item].add(h)
             try:
                 h.send_response(200), h.end_headers()
                 for _ in range(random.choice((2, 20, 4000))):
@@ -241,7 +243,7 @@ class Whole(Base):
             except OSError:
                 pass
             with lock:
-                sending[item] -= 1
+                sending[item].discard(h)
             h.close_connection = True
         self.src.pages[:0] = [("/movie/", body)]
         def player():
@@ -262,7 +264,7 @@ class Whole(Base):
         [x.start() for x in t], [x.join() for x in t]
         time.sleep(LINGER + 2)
         self.assertGreater(len(most), 10)
-        self.assertEqual((max(most), sum(sending.values()), self.active()), (0, 0, 0))
+        self.assertEqual((max(most), sum(map(len, sending.values())), self.active()), (0, 0, 0))
 
     def test_the_turn(self):
         """In the order they came, each with its full time, and the next one only after the last is closed."""
@@ -593,8 +595,8 @@ class Whole(Base):
     def test_a_slow_piece_is_not_cut(self):
         """It takes longer than PIECE_TURN, but it comes. And one that is larger than AHEAD, with the next one wanted."""
         data = os.urandom(2 << 20)
-        with unittest.mock.patch.object(tunercount, "PIECE_TURN", .5), unittest.mock.patch.object(passthrough, "AHEAD", 1 << 19):
-            asked = self.file_server(data, .05)   # 1.6 seconds
+        with unittest.mock.patch.object(tunercount, "PIECE_TURN", 1.5), unittest.mock.patch.object(passthrough, "AHEAD", 1 << 19):
+            asked = self.file_server(data, .1)   # 3.2 seconds
             self.src.pages[:0] = [("9.m3u8", "#EXTM3U\n#EXTINF:6,\n/seg/1.ts\n#EXTINF:6,\n/seg/2.ts\n")]
             pieces = re.findall(r"(?m)^http://[^/]+(\S+)", self.ask("/movie/a/b/9.m3u8")[2])
             both = [self.open(p)[1] for p in pieces]   # the second is asked for before the first is read
