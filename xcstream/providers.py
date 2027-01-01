@@ -80,7 +80,7 @@ def new_folder(name, config_path, specs, fresh=False, taken=()):
     user name too, so it is none of those that were chosen."""
     base = slug(name) or "provider"
     used, n, folder = {*taken, *(p["folder"] for p in specs), *(p["user"] for p in with_users(config_path, specs))}, 1, base
-    while folder in used or not fresh and home(config_path, folder).exists():
+    while folder in used or frontdoor.automatic_names([dict(folder=folder)])[0] in used or not fresh and home(config_path, folder).exists():
         n += 1
         folder = f"{base}-{n}"
     return folder
@@ -103,7 +103,8 @@ def listed(config_path):
     try:
         return bool(json.loads(text).get("providers"))
     except (ValueError, AttributeError):
-        return re.search(r'"providers"\s*:\s*\[\s*[^\s\]]', text) is not None
+        # It can be cut off before the list, or have another encoding: then their folders tell.
+        return re.search(r'"providers"\s*:\s*\[\s*[^\s\]]', text) is not None or any(Path(config_path).parent.glob("providers/*/XCstream.json"))
 
 
 def ports_of(path):

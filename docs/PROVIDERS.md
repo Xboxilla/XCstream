@@ -4,7 +4,7 @@ One XCstream can run up to 20 providers. Each has its own login or M3U, guide, t
 
 ## Add one
 
-Run `XCstream --setup`, open **Providers**, then **Add Provider**, and enter a name. Its page opens. Choose its source, guide and tuners there, and press S to save. Every provider has such a page in **Providers**, the first too. Changes apply at the next start.
+Run `XCstream --setup`, choose **Add Provider**, and enter a name. Its page opens. Choose its source, guide and tuners there, and press S to save. Every provider has such a page. With more than one, Setup begins with the list of them, the first too. Changes apply at the next start.
 
 With [Coaxial](COAXIAL.md) as the source of the first, all providers it has are added at once.
 

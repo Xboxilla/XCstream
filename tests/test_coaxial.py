@@ -273,6 +273,10 @@ class StartTests(unittest.TestCase):
                 time.sleep(0.2)
 
 
+# The screens that are reached by the menu, as with one provider. With several they are the same, on the page of each.
+BY_MENU = patch("xcstream.setup_tui.SetupApplication.root", lambda self: None)
+
+
 class SetupTests(Fixture, unittest.IsolatedAsyncioTestCase):
     async def keys(self, *keys, provider="", first_run=False):
         from xcstream.setup_tui import SetupApplication as Application
@@ -332,14 +336,14 @@ class SetupTests(Fixture, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len({port for p in saved for port in providers.ports_of(providers.settings(self.path, p["folder"]))}), 38)
             self.session.original = self.session.candidate
             for down in (0, 9, 14, 19):
-                ui = await self.keys("6", *["\x1b[B"] * down)
+                ui = await self.keys(*["\x1b[B"] * down)
                 lines = self.text(ui).splitlines()
                 self.assertTrue(any(line.startswith(f"{down + 1}  P{down + 1}") for line in lines), lines)
                 self.assertLessEqual(4 + len("".join(t for _, t in ui.body()).splitlines()) + ui.status_height() + ui.footer_height(), 24)
-            ui = await self.keys("6", *["\x1b[B"] * 14, "\r")
+            ui = await self.keys(*["\x1b[B"] * 14, "\r")
             self.assertEqual(ui.other["name"], "P15")
             self.page.says["providers"].append(dict(self.page.says["providers"][1], name="P21", port=20021))
-            ui = await self.keys("1", "4", "4", "\r", "\r")
+            ui = await self.keys("1", "2", "4", "\r", "\r")
             self.assertEqual(len(self.session.candidate.providers), 19)
 
     async def test_only_new_ones_are_added(self):
@@ -350,6 +354,7 @@ class SetupTests(Fixture, unittest.IsolatedAsyncioTestCase):
         ui = await self.keys("1", "4", "4", "\r", "\r")
         self.assertEqual(ui.message, "Source: Verified. Providers: One, Two.")
 
+    @BY_MENU
     async def test_what_coaxial_sets_cannot_be_set_here(self):
         await self.keys("1", "4", "4", self.page.where + "\r", "word\r")
         ui = await self.keys("3", "1")
@@ -367,6 +372,7 @@ class SetupTests(Fixture, unittest.IsolatedAsyncioTestCase):
         ui = await self.keys("3", "1", "4\r")
         self.assertEqual(self.session.candidate.available_tuners, 4)
 
+    @BY_MENU
     async def test_another_source_again(self):
         self.session.candidate.available_tuners, self.session.candidate.upstream_user_agent = 7, "Mine"
         await self.keys("1", "4", "4", self.page.where + "\r", "word\r")
@@ -377,6 +383,7 @@ class SetupTests(Fixture, unittest.IsolatedAsyncioTestCase):
         ui = await self.keys("1", "4", "1")
         self.assertEqual((ui.editor.label, ui.editor.current), ("Server URL", ""))   # not Coaxial's
 
+    @BY_MENU
     async def test_the_guide_can_be_chosen(self):
         ui = await self.keys("1", "4", "4", self.page.where + "\r", "word\r")
         ui = await self.keys("2")
@@ -448,6 +455,7 @@ class SetupTests(Fixture, unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(ui.editor)
         self.assertEqual(vars(self.session.candidate), before)
 
+    @BY_MENU
     async def test_the_password_of_players(self):
         class Strict(self.providers[0].RequestHandlerClass):
             def do_GET(inner):
@@ -471,6 +479,7 @@ class SetupTests(Fixture, unittest.IsolatedAsyncioTestCase):
         ui = await self.keys("1", "4", "4", "\r", "\x1b")
         self.assertEqual(ui.editor.label, "Address")
 
+    @BY_MENU
     async def test_a_new_password_is_for_all_of_them(self):
         await self.keys("1", "4", "4", self.page.where + "\r", "word\r", "\x1b", "\x1b", "s", "\r")
         self.session.original = self.session.candidate

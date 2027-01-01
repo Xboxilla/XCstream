@@ -48,7 +48,7 @@ HERE = "127.0.0.1", "::1"
 
 # ---------------------------------------------------------------- names and ports
 # What somebody can choose, and words that begin an address.
-USER, WORDS = re.compile(r"[a-z0-9_-]{2,30}"), {"live", "movie", "series", "timeshift", "watch", "piece", "direct"}
+USER, WORDS = re.compile(r"[a-z0-9_-]{2,30}"), {"live", "engine", "movie", "series", "timeshift", "watch", "piece", "direct"}
 
 
 def automatic_names(specs):

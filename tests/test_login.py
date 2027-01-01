@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from made_up_provider import FFMPEG, FILE
 import test_players
-from xcstream import frontdoor, login
+from xcstream import frontdoor, login, providers
 
 
 class Alone(unittest.TestCase):
@@ -56,6 +56,30 @@ class Alone(unittest.TestCase):
     def test_user_name_of_the_first(self):
         name = lambda first, *others: frontdoor.first_user(SimpleNamespace(provider_name=first, providers=[dict(name=o, folder=o) for o in others]))
         self.assertEqual([name("ABC", "second"), name("My Provider!"), name(""), name("Two", "two")], ["abc", "my-provider", "xcstream", "two-1"])
+
+    def test_a_damaged_file_still_has_its_providers(self):
+        with tempfile.TemporaryDirectory() as d:
+            path, other = Path(d) / "XCstream.json", Path(d) / "providers/two/XCstream.json"
+            other.parent.mkdir(parents=True)
+            self.assertFalse(providers.listed(path))
+            for damaged in (b'{"live_source": "xt', '{"providers": [{"name": "Two"}]}'.encode("utf-16")):
+                path.write_bytes(damaged)
+                other.unlink(missing_ok=True)
+                self.assertFalse(providers.listed(path))
+                other.write_text("{}")
+                self.assertTrue(providers.listed(path))
+
+    def test_a_folder_never_takes_a_chosen_name(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(providers, "with_users", lambda path, specs: [dict(s, user="xcstream-tv") for s in specs]):
+            self.assertEqual(providers.new_folder("XCstream", Path(d) / "XCstream.json", [dict(name="C", folder="c")]), "xcstream-2")
+
+    def test_the_first_ones_name_is_never_one_that_was_chosen(self):
+        """Its name is changed to what another provider has as its user name: the links must not lead there."""
+        first = SimpleNamespace(provider_name="TV", providers=[dict(name="Beta", folder="beta")])
+        name = frontdoor.first_user(first, [dict(name="Beta", folder="beta", user="tv")])
+        self.assertEqual(name, "tv-1")
+        first.player_user = name   # as at every start
+        self.assertEqual(frontdoor.first_user(first), "tv-1")
 
     def test_account(self):
         now = 1800000000

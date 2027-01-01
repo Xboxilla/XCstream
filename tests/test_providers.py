@@ -226,17 +226,21 @@ class SetupTests(Fixture, unittest.IsolatedAsyncioTestCase):
         return ui
 
     async def test_add_rename_and_remove(self):
-        ui = await self.keys("6", "2", "Second\r")
+        ui = await self.keys()
+        self.assertEqual((ui.screen.name, [row[0] for row in ui.entries()][-2:]), ("Setup", ["Add Provider", "Initial Setup"]))   # one provider: its menu
+        ui = await self.keys("6", "Second\r")
         self.assertEqual(ui.other, dict(name="Second", folder="second"))
         saved = json.loads(self.path.read_text())
         self.assertEqual(saved["providers"], [ui.other])
         self.session.original = self.session.candidate
-        ui = await self.keys("6", "1", "1", "Main\r")
+        ui = await self.keys()   # several: the list of them, and no menu that looks as if it counted for all
+        self.assertEqual((ui.screen.name, [row[0] for row in ui.entries()]), ("Providers", ["Provider 1", "Second", "Add Provider", "Initial Setup"]))
+        ui = await self.keys("1", "1", "Main\r")
         self.assertEqual((ui.screen.name, self.session.candidate.provider_name), ("Provider", "Main"))
-        ui = await self.keys("6", "3", "Third\r")
-        self.assertIsNone(ui.other)   # there are other changes, so it asks first
-        ui = await self.keys("6", "3", "main\r")
+        ui = await self.keys("3", "main\r")
         self.assertIsNone(ui.other)   # the name is taken
+        ui = await self.keys("2")   # what was changed for the first is saved on the way to the other
+        self.assertEqual((ui.other["name"], json.loads(self.path.read_text())["provider_name"]), ("Second", "Main"))
 
     def other(self, added=False):
         """Setup of a second provider, whose name was typed a moment ago or longer ago."""
@@ -248,13 +252,14 @@ class SetupTests(Fixture, unittest.IsolatedAsyncioTestCase):
 
     async def test_every_provider_has_the_same_page(self):
         names = ["Name", "Source", "Guide", "Tuners", "User name", "Password", "Advanced"]
-        ui = await self.keys("6", "1")
+        self.session.candidate = Config(**{**vars(self.session.candidate), "providers": [dict(name="Two", folder="two")]})
+        ui = await self.keys("1")
         self.assertEqual([row[0] for row in ui.entries()], names)
-        ui = await self.keys("6", "1", "2", "2", str(self.m3u) + "\r")
+        ui = await self.keys("1", "2", "2", str(self.m3u) + "\r")
         self.assertEqual(ui.screen.name, "Provider")   # back on it
-        ui = await self.keys("6", "1", "3", "3")
+        ui = await self.keys("1", "3", "3")
         self.assertEqual((ui.screen.name, ui.message), ("Provider", "Guide: None"))
-        ui = await self.keys("6", "1", "7")
+        ui = await self.keys("1", "7")
         self.assertEqual((ui.screen.name, ui.message), ("Setup", "These are the settings of Provider 1."))
         more = self.other()
         ui = await self.keys(**more)
@@ -285,7 +290,7 @@ class SetupTests(Fixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(providers.new_folder("TV", self.main, [], taken=("tv",)), "tv-2")
 
     async def test_password_and_links_of_one_that_is_not_saved(self):
-        ui = await self.keys("7", "4", **self.other(True), endpoint_urls=lambda c: [("M3U", "http://h")])
+        ui = await self.keys("7", "2", **self.other(True), endpoint_urls=lambda c: [("M3U", "http://h")])
         text = "".join(t for _, t in ui.body())
         self.assertIn("Password: made when you save", text)
         self.assertNotIn("http://h", text)

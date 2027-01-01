@@ -75,7 +75,7 @@ def failover_status(cfg, method):
 DESCRIPTIONS = {
     'Integration': 'Configure how XCstream connects to external systems.',
     'Failover': 'Configure upstream failover.',
-    'Providers': 'Each provider has its own source, guide and tuners. In the terminal, press its number or an arrow key.',
+    'Providers': 'Choose a provider to change its source, guide, tuners or login.',
     'Provider': 'Everything about this provider. Changes count when you save.',
     'XCstream Failover': 'Configure backup sources in failover priority order.',
     'Backup': 'Configure a backup source.',
@@ -123,6 +123,9 @@ def clip(value, width):
     return result + ('…' if width else '')
 
 
+ROOTS = 'Setup', 'Providers', 'Provider'   # where S saves and Q quits
+
+
 class SetupApplication:
     """One application and one screen stack for both Setup entry experiences."""
     def __init__(self, session, *, first_run=False, version=__version__,
@@ -132,7 +135,6 @@ class SetupApplication:
         self.again = False          # Initial Setup was chosen
         self.others, self.other, self.provider = others, None, provider
         if provider: self.header_title = 'XCstream Setup · ' + provider
-        self._saves_too = None
         self.entry = entry          # of another provider: the settings of the first (main, main_path), its folder, and if it was just added
         self._name = provider       # as it is in the list
         self._users = {}            # folder of another provider -> the user name that was chosen for it
@@ -148,9 +150,10 @@ class SetupApplication:
         self.version = version
         self.endpoint_urls = endpoint_urls
         self.restart_notice = restart_notice
-        self.screen = Screen('Provider' if entry else 'Providers' if at else 'Integration' if first_run else 'Setup', guided=first_run)
-        self.parents = [Screen('Setup')] if at else []
+        self.screen = Screen('Provider' if entry else 'Integration' if first_run else 'Setup', guided=first_run)
+        self.parents = []
         if at and at.get('candidate'): session.candidate = at['candidate']
+        self.root()
         self.editor = None
         self.message = '' if fresh is None else 'Your present settings stay as they are until you save at the end. Press Q to leave at any time.'
         if unread: self.message = unread
@@ -241,11 +244,19 @@ class SetupApplication:
         self.screen = Screen(name, guided=guided)
         self.say()
 
+    def root(self):
+        """With one provider Setup begins with its menu, with several with the list of them: everything else is set
+        for one provider, and a menu above them would look as if it counted for all."""
+        if self.others and not self.initial and not self.parents and self.screen.name in ('Setup','Providers'):
+            name = 'Providers' if self.cfg.providers else 'Setup'
+            if self.screen.name != name: self.screen = Screen(name)
+
     def pop(self):
         if self.parents:
             if self.screen.name == 'Backup':
                 self._backup = None
             self.screen = self.parents.pop()
+            self.root()
             self.say()
         else:
             self.request_quit()
@@ -278,7 +289,7 @@ class SetupApplication:
             if self.check_cancel is not None: self.check_cancel.set()
             self.say('Canceling...')
             return
-        if not self.initial and self.screen.name == 'Setup' and not self.parents and not self.editor:
+        if not self.initial and self.screen.name in ('Setup','Providers') and not self.parents and not self.editor:
             return  # Full Setup exits through Q; nested Esc still goes Back.
         if self.editor:
             previous = self.editor.previous
@@ -353,13 +364,14 @@ class SetupApplication:
         c, name = self.cfg, self.screen.name
         if name == 'Setup':
             values = self.session.summaries()
-            rows = [(label, values[label], label) for label in MENU]
-            return rows + ([('Providers', str(len(c.providers) + 1), 'Providers')] +[('Initial Setup', '', 'again')] if self.others else [])
+            # From the page of a provider only what that page does not have.
+            rows = [(label, values[label], label) for label in MENU if not self.parents or label not in ('Guide','Tuners')]
+            return rows + ([('Add Provider', '', 'add'), ('Initial Setup', '', 'again')] if self.others and not self.parents else [])
         if name == 'Providers':
-            rows = [(c.provider_name or 'Provider 1', 'These settings', 0)]
+            rows = [(c.provider_name or 'Provider 1', '', 0)]
             rows += [(p['name'], '' if providers.settings(self.session.path, p['folder']).is_file() else 'Not set up', i)
                      for i, p in enumerate(c.providers, 1)]
-            return rows + ([('Add Provider', '', 'add')] if len(rows) < providers.MOST else [])
+            return rows + ([('Add Provider', '', 'add')] if len(rows) < providers.MOST else []) + [('Initial Setup', '', 'again')]
         if name == 'Provider':
             tuners = str(coaxial.tuners(c)) + (' · Set in Coaxial' if coaxial.sets(c, TUNERS.key) else '')
             return [('Name', self.name_here(), 'name'), ('Source', live_label(c), 'Source'), ('Guide', guide_shown(c), 'Guide'), ('Tuners', tuners, TUNERS),
@@ -456,15 +468,15 @@ class SetupApplication:
         if name == 'Discard changes?':
             if action == 'quit': self.app.exit(result=None)
             else: self.pop()
-        elif name == 'Setup' and action == 'again':
+        elif action == 'again':
             if self.cfg != self.session.original: raise ValueError('Save your changes first, or quit without saving.')
             self.again = True
             self.app.exit(result=None)
+        elif action == 'add': self.provider_editor(add=True)
         elif name in ('Setup','Advanced'):
             self.push(action)
         elif name == 'Providers':
-            if action == 'add': self.provider_editor(add=True)
-            elif action: await self.open_provider(self.cfg, self.cfg.providers[action - 1])
+            if action: await self.open_provider(self.cfg, self.cfg.providers[action - 1])
             else: self.push('Provider')
         elif name == 'Provider' and isinstance(action, str):
             if action == 'name': self.provider_editor()
@@ -651,9 +663,6 @@ class SetupApplication:
 
     async def open_provider(self, trial, spec):
         """It has settings of its own, so these are saved first and its Setup opens."""
-        if self.cfg != self.session.original and self._saves_too != self.cfg:
-            self._saves_too = replace(self.cfg)
-            raise ValueError('Your other changes are saved too. Press Enter again to go on.')
         if trial != self.session.original:
             await self.work('Validating configuration...', lambda: self.session.validate_save(trial))
             self.commit(trial)
@@ -691,7 +700,8 @@ class SetupApplication:
     @contextmanager
     def moved_aside(self, *paths):
         """Keeps settings files beside the new ones, and puts them back when those cannot be saved."""
-        stamp, moved = time.strftime('.bak-%Y%m%d-%H%M%S'), []
+        stamp, moved, paths = time.strftime('.bak-%Y%m%d-%H%M%S'), [], list(paths)
+        while any(path.with_name(path.name + stamp).exists() for path in paths): stamp += '-1'
         try:
             for path in paths:
                 if path.is_file():
@@ -1091,11 +1101,11 @@ class SetupApplication:
         def interrupt(_): self.app.exit(exception=KeyboardInterrupt())
         @keys.add('c-d',filter=browsing)
         def eof(_): self.request_quit()
-        root=Condition(lambda:not self.initial and self.screen.name in ('Setup','Provider')) & browsing
+        root=Condition(lambda:not self.initial and self.screen.name in ROOTS) & browsing
         for key in ('s','S'):
             @keys.add(key,filter=root)
             def save(_): self.push('Configuration Summary')
-        quit_root=Condition(lambda:(self.screen.name in ('Setup','Provider') if not self.initial else self.fresh is not None and not self.saved and self.screen.name!='Discard changes?')
+        quit_root=Condition(lambda:(self.screen.name in ROOTS if not self.initial else self.fresh is not None and not self.saved and self.screen.name!='Discard changes?')
                             and self.editor is None and not self.busy)
         for key in ('q','Q'):
             @keys.add(key,filter=quit_root)
@@ -1227,13 +1237,13 @@ class SetupApplication:
     def footer_parts(self):
         if self.busy and self.check_cancel is not None and self.check_cancel.is_set(): return ['Canceling...']
         if self.too_small():
-            return ['Q Quit'] if self.initial and self.fresh is not None or not self.initial and self.screen.name in ('Setup','Provider') else [] if self.initial and not self.parents and not self.editor else ['Esc Back']
+            return ['Q Quit'] if self.initial and self.fresh is not None or not self.initial and self.screen.name in ROOTS else [] if self.initial and not self.parents and not self.editor else ['Esc Back']
         if self.busy: return ['Esc Cancel check']
         if self.editor:
             return ['Enter Apply']+(['- '+self.editor.reset] if self.editor.reset else [])+['Esc Back']
         if self.screen.name=='Configuration Summary': return ['Enter Save','Esc Back']
         if self.screen.name=='Setup Complete': return ['Enter Back to Setup' if self.provider else 'Enter Launch XCstream' if self.initial and self.fresh is None else 'Enter Exit']
-        if self.screen.name in ('Setup','Provider'):
+        if self.screen.name in ROOTS:
             return ['↑↓ Navigate','Enter Select','S Save']+(['Esc Back'] if self.parents or self.entry else [])+['Q Cancel' if self.entry and self.entry['added'] else 'Q Quit']
         parts=['↑↓ Navigate','Enter Select']
         if self.screen.guided: parts.append('Space Continue')

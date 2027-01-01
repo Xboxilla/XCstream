@@ -12382,8 +12382,7 @@ def _load_launch_config(args, *, interactive: Optional[bool] = None, input_fn=No
             if others.get("again"):   # nothing is written until it is saved, so leaving it changes nothing
                 done = {}
                 terminal_setup(Config(), path, _setup_validator(path), **{**kwargs, "first_run": True}, fresh=current, outcome=done)
-                current = Config.load(str(path), strict=True, environment=False)
-                if done.get("saved"): return current, True
+                if done.get("saved"): return Config.load(str(path), strict=True, environment=False), True
                 at = None
                 continue
             unread, was = "", at and at.get("saved")
@@ -12502,7 +12501,7 @@ if __name__ == "__main__":
 
     if not CFG.player_password:
         CFG = replace(CFG, player_password=login.keep(_ACTIVE_CONFIG_PATH, APP_DATA_DIR))
-    if CFG.player_user and CFG.providers:   # not one that leads to another provider
+    if CFG.providers:   # not one that leads to another provider, also when it comes from the name
         CFG = replace(CFG, player_user=frontdoor.first_user(CFG, providers.with_users(_ACTIVE_CONFIG_PATH, CFG.providers)))
 
     if not _acquire_instance_lock():
