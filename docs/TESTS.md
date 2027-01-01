@@ -9,6 +9,8 @@ python validation/check.py
 
 The second command runs the fingerprint check, discovers the source tests and checks synthetic package layouts. The updater suite uses disposable keys and local responses; no production credentials are needed. A selected module can be run with `python -m unittest discover -s tests -p test_remote_inputs.py`.
 
+GitHub runs the same tests in 12 slices side by side: `python -B validation/shard.py SLICE 12 3`, from 0 to 11, with three processes in each. **Re-run failed jobs** repeats only a slice that failed. Each slice prints how long its tests took, for `validation/test-times.txt`. A test that is not in that file still runs.
+
 ## Disposition ledger
 
 | Previous contract | Disposition and replacement |

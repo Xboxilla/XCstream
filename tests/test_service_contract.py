@@ -37,6 +37,7 @@ class ServiceConfigTests(unittest.TestCase):
 
     def save(self, **values):
         values.setdefault('standard_m3u_enabled', False)
+        values.setdefault('buffer_dir', str(self.root / 'buffer'))  # the default one is in /private/tmp, which Linux has not
         cfg = self.m['Config'](direct_enabled=True, **values)
         cfg.write_to(self.path)
         return cfg

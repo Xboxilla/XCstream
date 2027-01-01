@@ -8,4 +8,6 @@ An interactive frozen application can offer installation before streaming. Launc
 
 ## Maintainer checklist
 
+**Prepare a release** in the Actions tab tests the source, builds and checks the six packages, and puts them with the source and checksums into a draft release. The media source archive, the signed metadata and publishing are left to you.
+
 Keep repository identity, tag and asset naming, metadata paths and root continuity stable. Monitor expiry for every role; schedule renewal before the earliest expiry. Verify the existing public trust chain and platform artifacts, then have the authorized offline maintainers sign increasing metadata versions. Publish referenced metadata before its timestamp and verify discovery from a clean client and a previously trusted client. A root rotation requires the existing and replacement thresholds and sequential numbered roots. Never replace an embedded key as a shortcut for expiry. Never put signing credentials in a checkout, build log or issue.
