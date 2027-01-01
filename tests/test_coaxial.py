@@ -245,7 +245,7 @@ class StartTests(unittest.TestCase):
                     with p.engine("http://e/engine/a?A"):
                         clock[0] += played
                     clock[0] += pause
-                    handler = SimpleNamespace(client_address=("10.0.0.1", 1), headers={"Host": "x"}, send_header=None, wfile=None)
+                    handler = SimpleNamespace(client_address=("10.0.0.1", 1), headers={"Host": "x"}, path="/", send_header=None, wfile=None)
                     p.play(handler, "catch-up", number + " 2026-01-02:03-04", "http://provider")
                 return round(sum(slept), 1)
         cfg = self.config()

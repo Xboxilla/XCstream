@@ -182,17 +182,23 @@ class Program:
         cls.start()
 
     @classmethod
-    def start(cls):
+    def start(cls, again=True):
         env = {"HOME": str(cls.dir), "PATH": os.environ["PATH"], "TMPDIR": str(cls.dir), "LANG": "C.UTF-8", "TZ": "UTC", "XC_PLAYER_PASSWORD": "any", **cls.ENV}
         cls.program = subprocess.Popen([*cls.RUN, "--headless", "--config", str(cls.dir / "XCstream.json")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        log = cls.dir / "log"
         for _ in range(300):
             try:
                 if cls.get(cls.READY)[0] == 200:
                     return
             except OSError:
                 pass
+            if again and cls.program.poll() is not None:   # another test took a port between free_port() and here
+                config = cls.dir / "XCstream.json"
+                cls.port, cls.web = free_port(), free_port()
+                config.write_text(json.dumps(dict(json.loads(config.read_text()), proxy_port=cls.port, dashboard_port=cls.web)))
+                return cls.start(again=False)
             time.sleep(0.2)
-        raise RuntimeError((cls.dir / "log").read_text()[-2000:])
+        raise RuntimeError(f"ended with {cls.program.poll()}: " + (log.read_text()[-2000:] if log.exists() else "no log"))
 
     @classmethod
     def tearDownClass(cls):

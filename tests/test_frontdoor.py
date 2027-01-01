@@ -375,7 +375,7 @@ class RunningTests(unittest.TestCase):
         return next(p for p in psutil.Process(cls.main.program.pid).children() if str(cls.main.dir / "providers/second-one/XCstream.json") in p.cmdline())
 
     def setUp(self):
-        self.wait(lambda: self.tuners() == [] and not self.main.tuners(self.main), 90)   # one that was watched keeps its tuner for a minute
+        self.wait(lambda: self.tuners() == [] and not self.main.tuners(self.main), 310)   # one that was watched keeps its tuner for up to five minutes
         for p in (self.two, self.main.provider):
             with p.lock:
                 p.asked.clear(), p.most.clear()
@@ -510,7 +510,7 @@ class RunningTests(unittest.TestCase):
         took = {}
         for port in (direct, self.port):
             for how in ("close", "half", "reset"):
-                self.wait(lambda: self.tuners() == [], 90)
+                self.wait(lambda: self.tuners() == [], 310)
                 with socket.create_connection(("127.0.0.1", port), 20) as c:
                     c.sendall(f"GET {path} HTTP/1.1\r\nHost: a\r\n\r\n".encode())
                     got = 0
@@ -531,7 +531,7 @@ class RunningTests(unittest.TestCase):
                     took[port, how] = time.monotonic() - began
         if os.environ.get("XCSTREAM_SHOW"):
             print(path, hold, {f"{'door' if p == self.port else 'direct'} {h}": round(t, 2) for (p, h), t in took.items()})
-        self.assertLess(max(took[self.port, h] for h in ("close", "half", "reset")), 1.5 if "/live/" in path else 1, (path, hold, took))
+        self.assertLess(max(took[self.port, h] for h in ("close", "half", "reset")), 2.5 if "/live/" in path else 1, (path, hold, took))   # live looks once a second, and can just miss it
 
     def test_leaving_before_there_is_video(self):
         self.leaving("/live/second-one/x/13.ts", 0)
@@ -587,7 +587,7 @@ class RunningTests(unittest.TestCase):
         self.assertEqual(len(first[1].read(200000)), 200000)   # no matter to the first
         first[1].close(), first[0].close(), c.close()
         self.assertFalse([p for p in self.main.provider.asked if "movie" in p])
-        self.wait(lambda: self.tuners() == [], 90)
+        self.wait(lambda: self.tuners() == [], 310)
         self.assertEqual(self.get("/movie/second-one/b/9.mp4")[1], OTHER)
 
     def test_many_quick_requests(self):
