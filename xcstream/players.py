@@ -64,11 +64,16 @@ def same(url):
 class Playing:
     """What one player has of a movie, an episode or a catch-up show, for the pages of the terminal."""
     WINDOW = 5   # seconds the speed is taken over
+    NEAR = 4 << 20   # bytes. Parts overlap a little. The end of a file that is only looked at is smaller than this
+    USUAL = 1_000_000   # bytes a second of video, when nothing says how long it is. Players ask again long before they have none
+    MOST = 240       # seconds. No player is taken to have more in its memory
 
     def __init__(self, player, kind, item):
         self.player, self.kind, self.item, self.title, self.show, self.channel, self.aired = player, kind, item, item, "", "", ""
         self.at = self.size = self.sent = 0   # bytes
         self.pieces = False   # HLS
+        self.seconds = self.ends = 0   # how long it is, when known, and when the player has played all it got
+        self.looks = False   # at the end, to find out how long it is
         self.lock, self.times = threading.Lock(), deque()
 
     @property
@@ -85,7 +90,12 @@ class Playing:
             span, _, size = value.removeprefix("bytes ").partition("/")
             begin = span.partition("-")[0]
             if begin.isdigit() and size.isdigit() and not self.pieces:
-                self.at, self.size = int(begin), int(size)
+                begin, self.size = int(begin), int(size)
+                self.looks = self.size - begin <= self.NEAR and begin - self.at > self.NEAR
+                if not self.looks:
+                    if abs(begin - self.at) > self.NEAR:   # a skip: what it had is thrown away
+                        self.ends = 0
+                    self.at = begin
         elif name == "Content-Type" and "mpegurl" in value.lower():   # a list, and the length is that of the list
             self.pieces, self.size = True, 0
         elif name == "Content-Length" and not self.pieces and value.isdigit() and not self.size:
@@ -94,12 +104,18 @@ class Playing:
     def wrote(self, n):
         now = time.monotonic()
         with self.lock:
-            self.at += n
             self.sent += n
+            if not self.looks:
+                self.at += n
+                self.ends = max(now, self.ends) + n / (self.size / self.seconds if self.size and self.seconds else self.USUAL)
             if not self.times or now - self.times[-1][0] > 0.25:
                 self.times.append((now, self.sent - n))
             while self.times and now - self.times[0][0] > self.WINDOW:
                 self.times.popleft()
+
+    def ahead(self):
+        """Seconds of video that the player has and did not play yet. It asks for no more until then."""
+        return 0 if self.pieces else min(self.MOST, max(0, self.ends - time.monotonic()))
 
     def speed(self):
         """Bytes a second."""
@@ -536,6 +552,8 @@ class Players:
             self.make_room(player, self.streams.get(channel) if channel else None)
         playing = self.playing.get(key) or self.playing.setdefault(key, Playing(player, kind, item))
         playing.item = item   # a skip in catch-up is the same line with another time
+        minutes = re.match(r"/timeshift/[^/]+/[^/]+/(\d+)/", urlsplit(h.path).path)
+        playing.seconds = int(minutes[1]) * 60 if minutes else 0
         name = Name(self.name(kind, item))
         name.playing = playing
         if stay is None:   # a piece of HLS says nothing about the whole
@@ -546,7 +564,7 @@ class Players:
                 sends(k, v)
             h.send_header = send_header
         h.wfile = Meter(h.wfile, playing)
-        with self.count.using(player, kind, item, name, stay or LINGER, lambda: playing.sent) as turn:
+        with self.count.using(player, kind, item, name, stay or LINGER, lambda: playing.sent, playing.ahead) as turn:
             threading.Thread(target=self.look_up, args=(kind, item), daemon=True, name="title").start()
             pass_through(h, address, back=back, turn=turn)
 
